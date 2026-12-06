@@ -1,6 +1,7 @@
 # Credits
 
-*鑽石對決 Diamond Duel* is an original game. Its code, players, teams, league, stadium, character models and animation,
+*鑽石對決 Diamond Duel* is an original game. Its code, players, teams, league, stadium, character models and animation
+(apart from the motion capture credited below),
 flight model, UI and organ music are made for this game. All teams, players and the sponsors on the outfield wall and
 ribbon boards (Tidepeak Tea, Banyan Trust, Yumbo Noodles, Ferrovane Tires, Sunbird Milk, Koiwave Mobile, Mangrove Air,
 Orchid Rail) are fictional; no real league, club, company, logo or player is used. The third-party pieces are listed below, each licence checked on its source page.
@@ -23,6 +24,22 @@ sky dome and, rendered over a grass-and-stands ground, as the image-based enviro
 | `grass.jpg`, `grass_n.jpg` | Grass004 (colour, NormalGL) | ambientCG (Lennart Demes) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://ambientcg.com/view?id=Grass004> |
 | `dirt.jpg`, `dirt_n.jpg` | Ground054 (colour, NormalGL) | ambientCG (Lennart Demes) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://ambientcg.com/view?id=Ground054> |
 | `sky.jpg` | Kloofendal 48d Partly Cloudy (Pure Sky) | Greg Zaal (original), Jarod Guest (sky edits) / Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky> |
+
+## Motion capture (`assets/anim/`)
+
+The pitching delivery and the batting stance, stride and swing are motion capture from the **CMU Graphics Lab Motion
+Capture Database**, subject 124 ("Sports Related Motions"), retargeted offline onto the game's 19-bone player rig by
+`tools/mocap.mjs` (per-bone rest-pose corrections, planted feet, 60 fps, quaternions as int16). The source ASF/AMC files
+are not redistributed here, and the converted clips are part of the game, not offered as data on their own (CMU's terms:
+the data may be included in products, but may not be resold directly, even in converted form).
+
+| File | Source | Licence |
+|---|---|---|
+| `pitch.json` | subject 124, trial 1, "Baseball Pitch" (`124_01.amc`, `124.asf`) | free for all uses; may be included in products, not resold as data ([terms](http://mocap.cs.cmu.edu/)) |
+| `swing.json` | subject 124, trial 7, "Baseball Swing" (`124_07.amc`, `124.asf`) | free for all uses; may be included in products, not resold as data ([terms](http://mocap.cs.cmu.edu/)) |
+
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+(<http://mocap.cs.cmu.edu/search.php?subjectnumber=124>)
 
 ## Sounds (`assets/sfx/`)
 

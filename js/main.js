@@ -117,12 +117,13 @@ function controlsScreen(back) {
 function creditsScreen(back) {
   const c = el('div', { cls: 'card credits' });
   c.innerHTML = `<h2 style="margin:0 0 6px">${T('credits')}</h2>
-  <p>${EN ? 'All code, players, teams, stadium, animation and organ music are original to this game. Third-party pieces:' : '程式、球員、球隊、球場、動作與風琴音樂皆為本遊戲原創。使用的外部素材：'}</p>
+  <p>${EN ? 'All code, players, teams, stadium, animation (apart from the motion capture below) and organ music are original to this game. Third-party pieces:' : '程式、球員、球隊、球場、動作（下列動作捕捉除外）與風琴音樂皆為本遊戲原創。使用的外部素材：'}</p>
   <ul>
   <li>three.js r160 — MIT License — © three.js authors — <a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener">github.com/mrdoob/three.js</a></li>
   <li>${EN ? 'Grass texture and normal map' : '草皮貼圖與法線貼圖'} "Grass004", ${EN ? 'dirt texture and normal map' : '紅土貼圖與法線貼圖'} "Ground054" — ambientCG (Lennart Demes) — CC0 — <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></li>
   <li>${EN ? 'Sky panorama' : '天空全景'} "Kloofendal 48d Partly Cloudy (Pure Sky)" — Greg Zaal, Jarod Guest / Poly Haven — CC0 — <a href="https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky" target="_blank" rel="noopener">polyhaven.com</a></li>
   <li>${EN ? 'Sounds (Freesound, all CC0)' : '音效（Freesound，皆為 CC0）'}: "Bat_hit2" hashtagsmcgee; "Softball/Baseball Hit" bowlingballout; "Hit a ball" Breviceps; "Baseball Into Glove.aif" keus92; "Glove Catch 12 FF003.aif" martinimeniscus; "BaseballGame.wav" eeease; "Crowd Cheer" FoolBoyMedia; "Cheer 1 short.wav" jayfrosting; "Group Groan 1" CHallSmith; "Crowd Sigh In Disappointment" ShangusBurger; "Crowd Ooohs and Ahhhs in Excitement" noah0189</li>
+  <li>${EN ? 'Pitching and batting motion capture' : '投球與打擊動作捕捉'}: CMU Graphics Lab Motion Capture Database, ${EN ? 'subject 124, trials 1 (baseball pitch) and 7 (baseball swing), retargeted to the game’s players' : '受試者 124，第 1（投球）與第 7（揮棒）段，轉換套用於遊戲球員'}. The data used in this project was obtained from <a href="http://mocap.cs.cmu.edu" target="_blank" rel="noopener">mocap.cs.cmu.edu</a>. The database was created with funding from NSF EIA-0196217.</li>
   <li>${EN ? 'Fonts' : '字型'}: Noto Sans TC, Oswald — SIL Open Font License — Google Fonts</li>
   <li>${EN ? 'Physics after Alan M. Nathan\'s published baseball aerodynamics (drag and lift fits).' : '物理模型參考 Alan M. Nathan 公開的棒球空氣力學（阻力與升力擬合）。'}</li>
   </ul><p class="small">${EN ? 'All teams and players are fictional.' : '所有球隊與球員皆為虛構。'}</p>`;

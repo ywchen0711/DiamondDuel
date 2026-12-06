@@ -25,17 +25,21 @@ No build step: ES modules served statically, three.js r160 vendored in `lib/`.
 | `js/game.js` | Rules and simulation: count, outs, innings, fielders, runners, throws, scoring, box score (no DOM, runs in node) |
 | `js/ai.js` | CPU pitch selection and command, plate discipline, swing timing |
 | `js/rig.js` | Procedural skinned ballplayers, keyframed and IK-driven baseball motions |
+| `js/mocap.js` | Motion-captured pitching delivery and swing: release/contact timing, per-pitcher style, mirroring, foot and hand fitting |
 | `js/stadium.js` | The ballpark, painted and built in code, instanced crowd |
 | `js/render.js` | Scene, ball with spinning seams, overlays, cameras, replay |
 | `js/main.js` | Menus, HUD, input routing, sound cues |
 | `tools/stamp.mjs` | Content-hash versioning of every module and asset (run before committing) |
 | `tools/test.mjs` | Physics, full CPU games, batting and fielding input simulations |
 | `tools/shots.mjs` | Headless screenshots into `shots/` |
+| `tools/mocap.mjs`, `tools/amc.mjs` | Offline converter: CMU ASF/AMC motion capture retargeted to the rig, into `assets/anim/` |
+| `tools/filmstrip.mjs`, `tools/mocapshots.mjs`, `tools/checkswing.mjs` | Frame-by-frame filmstrips and in-game shots of the mocap motions |
 
 ```
 node tools/stamp.mjs     # re-stamp index.html after any change
 node tools/test.mjs      # automated checks
 node tools/shots.mjs     # screenshots (needs Chrome and C:/WulinBricks' puppeteer-core)
+node tools/mocap.mjs <folder with CMU 124.asf, 124_01.amc, 124_07.amc>   # rebuild assets/anim/*.json
 ```
 
 Credits and licences: [CREDITS.md](CREDITS.md).

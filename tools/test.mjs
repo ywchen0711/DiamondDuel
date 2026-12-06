@@ -200,6 +200,61 @@ console.log('modes');
   ok(two.humanBats() && two.humanFields(), 'two players on one device: both sides human');
 }
 
+console.log('motion capture');
+{
+  const fsm = await import('fs');
+  const M = await import('../js/mocap.js');
+  const { releasePoint } = await import('../js/game.js');
+  const THREE = await import('../lib/three.module.min.js');
+  for (const n of ['pitch', 'swing']) M.setClip(n, JSON.parse(fsm.readFileSync(new URL('../assets/anim/' + n + '.json', import.meta.url), 'utf8')));
+  const P = M.CLIP.pitch, S = M.CLIP.swing;
+  const size = ['pitch', 'swing'].map((n) => fsm.statSync(new URL('../assets/anim/' + n + '.json', import.meta.url)).size);
+  ok(P.n > 100 && S.n > 60 && size[0] + size[1] < 80000, 'mocap clips load and stay small', `${P.n} + ${S.n} frames, ${(size[0] / 1024).toFixed(1)} + ${(size[1] / 1024).toFixed(1)} KB`);
+  // the ball in the hand meets the simulation's release point at the release instant, both hands, several builds
+  const H = (lefty) => { return (W, Pp) => M.ballInHand(W, Pp, lefty); };
+  let worst = 0;
+  for (const throws of ['R', 'L']) for (const height of [1.84, 1.9, 1.95]) for (const dur of [1.25, 0.85]) {
+    const sc = height / 1.85, gy = 0.249, rel = releasePoint(throws);
+    const target = [-(rel[0]) / sc, (rel[1] - gy) / sc, (18.0 - rel[2]) / sc]; // model space of a pitcher at (0, 18) facing home
+    // the mound under this pitcher, in his model space (same profile as the renderer's)
+    const mY = (x, z) => { const d = Math.hypot(x, z - 18.44) / 2.74; return d < 1 ? 0.254 * (1 - Math.pow(d, 2.2)) : 0; };
+    const ground = (x, z) => (mY(-x * sc, 18.0 - z * sc) - gy) / sc;
+    const p = M.pitchPose('windup', dur, { dur, lefty: throws === 'L', id: 'test' + throws + height, target, ground });
+    const { W, P: Pp } = M.fk(p); const b = M.ballInHand(W, Pp, throws === 'L');
+    worst = Math.max(worst, b.distanceTo(new THREE.Vector3(...target)) * sc);
+  }
+  ok(worst < 0.03, 'the pitcher\'s hand is on the release point when the ball is released', `worst miss ${(worst * 100).toFixed(1)} cm`);
+  // the stride lands toward the plate, and the planted feet neither slide nor sink in the clip
+  let sink = 0, slide = 0;
+  for (const C of [P, S]) for (const s of ['L', 'R']) for (const [a, b] of C.contacts[s]) {
+    let first = null;
+    for (let f = a; f <= b; f++) {
+      const p = M.makePose(); // raw clip frame
+      const i0 = f * C.nb * 4; C.map.forEach((j, i) => p.q[i].set(C.Q[i0 + j * 4], C.Q[i0 + j * 4 + 1], C.Q[i0 + j * 4 + 2], C.Q[i0 + j * 4 + 3])); p.root.set(C.R[f * 3], C.R[f * 3 + 1], C.R[f * 3 + 2]);
+      const { W, P: Pp } = M.fk(p); const k = ['hips', 'spine', 'chest', 'neck', 'head', 'shL', 'uaL', 'faL', 'hdL', 'shR', 'uaR', 'faR', 'hdR', 'thL', 'snL', 'ftL', 'thR', 'snR', 'ftR'].indexOf('ft' + s);
+      const pt = (z) => new THREE.Vector3(0, -0.059, z).applyQuaternion(W[k]).add(Pp[k]);
+      const ball = pt(0.13), low = Math.min(pt(-0.09).y, ball.y, pt(0.19).y);
+      sink = Math.max(sink, -low);
+      if (f > a + 4 && f < b - 4) { if (!first) first = ball; slide = Math.max(slide, Math.hypot(ball.x - first.x, ball.z - first.z)); }
+    }
+  }
+  ok(sink < 0.01 && slide < 0.03, 'planted feet stay on the floor without sliding', `deepest ${(sink * 100).toFixed(1)} cm, slide ${(slide * 100).toFixed(1)} cm`);
+  const pl = P.contacts.L.find(([a]) => a > P.ev.lift); const fr = pl[0], i0 = fr * 3;
+  ok(pl && P.R[i0 + 2] > 0.6 && Math.abs(P.R[i0]) < 0.4, 'the pitcher strides toward home plate', `hips at (${P.R[i0].toFixed(2)}, ${P.R[i0 + 2].toFixed(2)}) at touch-down`);
+  // the swing: the bat's sweet spot reaches the aimed point at contact; left-handed swings are exact mirrors
+  let miss = 0;
+  for (const aim of [[0.36, 0.55, 0.85], [0.36, 1.05, 0.6], [0.36, 0.8, 1.0]]) {
+    const p = M.swingPose('swing', 0.15, { aim }); const H0 = new THREE.Vector3(...p.bat.H), D0 = new THREE.Vector3(...p.bat.D);
+    // closest point of the bat's axis to the aim, and how far along the bat it is
+    const A = new THREE.Vector3(...aim), t = A.clone().sub(H0).dot(D0), d = H0.clone().addScaledVector(D0, t).distanceTo(A);
+    miss = Math.max(miss, d + Math.max(0, Math.abs(t - M.SWEET) - 0.15));
+  }
+  ok(miss < 0.03, 'the swing brings the barrel onto the aimed contact point', `worst ${(miss * 100).toFixed(1)} cm`);
+  const r = M.swingPose('swing', 0.1, { aim: [0.36, 0.8, 0.8] }), l = M.swingPose('swing', 0.1, { aim: [-0.36, 0.8, 0.8], lefty: true });
+  const mq = r.q.every((q, i) => { const m = l.q[[0, 1, 2, 3, 4, 9, 10, 11, 12, 5, 6, 7, 8, 16, 17, 18, 13, 14, 15][i]]; return Math.abs(q.x - m.x) + Math.abs(q.y + m.y) + Math.abs(q.z + m.z) + Math.abs(q.w - m.w) < 1e-4; });
+  ok(mq && Math.abs(r.root.x + l.root.x) < 1e-6, 'left-handed motions mirror the right-handed ones');
+}
+
 console.log('build');
 ok(stamped(), 'index.html stamp matches every module and asset hash (run node tools/stamp.mjs)');
 

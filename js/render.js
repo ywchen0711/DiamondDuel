@@ -2,7 +2,10 @@
 // its trail and shadow, the strike zone and swing cursor, markers, broadcast cameras and the home-run replay.
 import * as THREE from '../lib/three.module.min.js';
 import { buildStadium, SUN_DIR } from './stadium.js';
-import { buildPlayer, makeBat, makeGlove, makeHeadwear, makeMask, catcherGear, kitTexture, poseFor, applyPose, batPath, placeBat } from './rig.js';
+import { buildPlayer, makeBat, makeGlove, makeHeadwear, makeMask, catcherGear, kitTexture, poseFor, applyPose, batPath, placeBat, isMocap } from './rig.js';
+import { loadClips, makePose, copyPose, strideFrame, fk, ballInHand } from './mocap.js';
+import { releasePoint } from './game.js';
+import { CONTACT_Z } from './batting.js';
 import { PLATE_FRONT, ZONE, BALL_R, BASES, MOUND, POS_NAMES } from './field.js';
 import { PITCHES, pathAt } from './physics.js';
 
@@ -35,6 +38,19 @@ function seamTexture() {
 }
 
 // the height of the mound's surface under (x, z) (same profile as the mound mesh), so the pitcher stands on top of it
+// crossfade lengths (s) between animations when a motion-captured clip is involved
+function fadeDur(from, to) {
+  if (!from) return 0;
+  if (from === 'windup' && to === 'pitch') return 0; // continuous: the follow-through starts on the release frame
+  if (from === 'set' && to === 'windup') return 0.16;
+  if (from === 'stance' && to === 'stride') return 0.12;
+  if ((from === 'stride' || from === 'stance') && to === 'swing') return 0.05;
+  if (to === 'check') return 0.12;
+  if (from === 'pitch' && to === 'set') return 0.7;
+  if (to === 'stance' || to === 'set') return 0.35;
+  if (to === 'bunt' || from === 'bunt') return 0.2;
+  return 0.25;
+}
 function moundY(x, z) { const d = Math.hypot(x - MOUND.x, z - MOUND.z) / MOUND.r; return d < 1 ? MOUND.h * (1 - Math.pow(d, 2.2)) : 0; }
 
 export class View {
@@ -68,6 +84,7 @@ export class View {
     this.shake = 0;
   }
   async init() {
+    await loadClips();
     this.stadium = await buildStadium(this.scene, this.Q);
     // image-based ambient light and reflections from the sky panorama over a grass-and-stands ground (on low quality a
     // brighter sky/ground fill stands in for it: the per-pixel environment lookups are the costliest part on weak GPUs)
@@ -202,6 +219,7 @@ export class View {
 
   syncActors(actors, game, dt, extraPose) {
     const seen = new Set();
+    this.heldBall = null;
     let bi = 0; const m4 = new THREE.Matrix4();
     for (const a of actors) {
       const r = this.rigFor(a, game); seen.add(r);
@@ -211,10 +229,51 @@ export class View {
       let d = a.face - r.group.rotation.y; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       r.group.rotation.y += d * Math.min(1, dt * 14);
       const lefty = a.bat ? a.side < 0 : (a.pos === 1 || a.anim === 'throw' || a.anim === 'windup' || a.anim === 'pitch') ? a.player.throws === 'L' : false;
-      const opt = { lefty, dur: a.dur };
-      const { pose, grip } = poseFor(a.anim, a.at, opt);
-      const snap = ['swing', 'windup', 'pitch', 'throw', 'check', 'dive', 'diveCatch', 'jump', 'jumpCatch', 'out', 'safe'].includes(a.anim);
-      applyPose(r, pose, snap ? Math.min(1, dt * 40) : Math.min(1, dt * 12));
+      const pitcher = a.pos === 1 && a.key === 'f1';
+      const sc = r.group.scale.x, gy = moundY(a.x, a.z);
+      // world -> this actor's model space (bind-pose units; the facing it is turning to, not the one it has reached)
+      const toModel = (w) => { const dx = w[0] - a.x, dy = w[1] - gy, dz = w[2] - a.z, c = Math.cos(a.face), sn = Math.sin(a.face); return [(dx * c - dz * sn) / sc, dy / sc, (dx * sn + dz * c) / sc]; };
+      const opt = { lefty, dur: a.dur, id: a.player.id, bat: !!a.bat, pitcher };
+      let key = a.anim;
+      if (pitcher) {
+        opt.target = toModel(releasePoint(a.player.throws));
+        const c = Math.cos(a.face), sn = Math.sin(a.face);
+        opt.ground = (x, z) => (moundY(a.x + (x * c + z * sn) * sc, a.z + (-x * sn + z * c) * sc) - gy) / sc;
+      }
+      if (a.bat) {
+        opt.sf = a.anim === 'stance' ? strideFrame(a.wu, a.pt, a.tc) : null;
+        if (opt.sf != null) key = 'stride';
+        opt.aim = toModel([a.aimX || 0, a.aimY || 0.8, CONTACT_Z]);
+      }
+      if (a.anim === 'pitch' && !pitcher) key = 'pitch*';
+      const res = poseFor(a.anim, a.at, opt, r.tpose || (r.tpose = makePose()));
+      // crossfades into, out of and between the motion-captured clips; the keyframed motions keep their own easing
+      if (r.akey !== key) {
+        const from = r.akey; r.akey = key;
+        if (r.cq && (res.mocap || r.amocap)) {
+          const dur = fadeDur(from, key);
+          if (dur > 0) r.fade = { pose: copyPose(r.fade ? r.fade.pose : makePose(), { q: r.cq, root: r.croot }), t: 0, dur, rdur: from === 'pitch' ? Math.max(dur, 0.6) : dur, bat: r.batNow ? { H: r.batNow.H.slice(), D: r.batNow.D.slice() } : null };
+        }
+      }
+      r.amocap = res.mocap;
+      let pose = res.pose, bk = a.bat ? (res.mocap ? res.bat : batPath(a.anim, a.at, a.aimY)) : null;
+      if (r.fade) {
+        const F = r.fade; F.t += dt;
+        const e = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); }, w = e(F.t / F.dur), wr = e(F.t / F.rdur);
+        const out = r.bpose || (r.bpose = makePose());
+        for (let i = 0; i < out.q.length; i++) out.q[i].copy(F.pose.q[i]).slerp(pose.q[i], w);
+        out.root.copy(F.pose.root).lerp(pose.root, wr);
+        pose = out;
+        if (bk && F.bat) { const H = F.bat.H.map((v, i) => v + (bk.H[i] - v) * w), D = F.bat.D.map((v, i) => v + (bk.D[i] - v) * w), l = Math.hypot(...D) || 1; bk = { H, D: D.map((v) => v / l) }; }
+        if (F.t >= Math.max(F.dur, F.rdur)) r.fade = null;
+        applyPose(r, pose, 1);
+      } else {
+        const snap = ['swing', 'windup', 'pitch', 'throw', 'check', 'dive', 'diveCatch', 'jump', 'jumpCatch', 'out', 'safe'].includes(a.anim);
+        applyPose(r, pose, res.mocap ? 1 : snap ? Math.min(1, dt * 40) : Math.min(1, dt * 12));
+      }
+      // the pitcher holds the ball in his throwing hand until he lets it go
+      if (pitcher && a.hasBall) { const { W, P } = fk({ q: r.cq, root: r.croot }); const b = ballInHand(W, P, lefty); r.group.updateMatrixWorld(true); this.heldBall = r.group.localToWorld(b); }
+      const grip = res.grip;
       // props
       const fielding = a.key && a.key[0] === 'f', isC = fielding && a.pos === 2;
       if (isC && !r.gear) {
@@ -228,8 +287,7 @@ export class View {
       r.helmet.visible = !fielding || isC; r.cap.visible = fielding && !isC;
       r.helmet.rotation.y = isC ? Math.PI : 0;
       r.helmet.scale.x = a.bat && a.side < 0 ? -1 : 1;
-      const bk = a.bat ? batPath(a.anim, a.at, a.aimY) : null;
-      if (bk) { r.group.updateMatrixWorld(true); placeBat(r, r.bat, bk, lefty); r.bat.visible = true; }
+      if (bk) { r.group.updateMatrixWorld(true); placeBat(r, r.bat, bk, lefty, res.mocap ? res.poles : null); r.bat.visible = true; r.batNow = bk; }
       else if (r.bat.parent) r.bat.parent.remove(r.bat);
       void grip;
       if (bi < 40) { m4.makeTranslation(a.x, 0.02, a.z); if (this.Q.shadows) m4.scale(new THREE.Vector3(0.75, 1, 0.75)); this.blobs.setMatrixAt(bi++, m4); }
@@ -238,7 +296,7 @@ export class View {
     for (const u of this.umps) {
       u.at += dt;
       if (u.hold != null) { u.hold -= dt; if (u.hold <= 0) { u.hold = null; u.anim = u.key === 'HP' ? 'ump' : 'ready'; u.at = 0; } }
-      const { pose } = poseFor(u.anim, u.at, {}); applyPose(u.rig, pose, Math.min(1, dt * 12));
+      const { pose } = poseFor(u.anim, u.at, {}, u.rig.tpose || (u.rig.tpose = makePose())); applyPose(u.rig, pose, Math.min(1, dt * 12));
       if (bi < 40) { m4.makeTranslation(u.x, 0.02, u.z); this.blobs.setMatrixAt(bi++, m4); }
     }
     this.blobs.count = bi; this.blobs.instanceMatrix.needsUpdate = true;
@@ -257,16 +315,17 @@ export class View {
     } else {
       actors = game.actors();
       // the pitcher's windup is drawn over the windup's real length
-      const P = actors.find((a) => a.key === 'f1'); if (P && P.anim === 'windup') P.dur = game.runners.length ? 0.85 : 1.25;
+      const P = actors.find((a) => a.key === 'f1'); if (P && (P.anim === 'windup' || P.anim === 'set' || P.anim === 'pitch')) P.dur = game.windupT();
       ballP = game.ball.p; ballMode = game.ball.mode;
       this.record(game, actors);
     }
-    if (this.debugActors) actors = actors.concat(this.debugActors);
+    if (this.debugActors) actors = this.debugOnly ? this.debugActors : actors.concat(this.debugActors);
     this.syncActors(actors, game, dt);
     // ball
     const visible = ballMode !== 'dead' && !!ballP && !(ballMode === 'held');
     this.ball.visible = visible || ballMode === 'held';
     if (ballP) this.ball.position.set(ballP[0], Math.max(BALL_R, ballP[1]), ballP[2]);
+    if (ballMode === 'held' && this.heldBall) this.ball.position.copy(this.heldBall);
     const spin = game.ball.spin || [0, 0, 0], ws = Math.hypot(...spin);
     if (ws > 1 && (ballMode === 'pitch' || ballMode === 'batted')) {
       // shown at a tenth of the real rate so the seams read (40 rev/s would only flicker)

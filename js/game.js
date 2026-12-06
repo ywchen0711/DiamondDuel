@@ -201,7 +201,7 @@ export class Game {
     let sigma = ex.sigma * (this.human[k] ? 0.75 : 1) + Math.abs(c.acc || 0) * 0.22;
     if (c.bp) { mph = 72 + this.R() * 6; sigma = 0.02; }
     const hand = p.throws;
-    const release = [hand === 'L' ? -0.55 : 0.55, 1.78, MOUND.z - 1.85];
+    const release = releasePoint(hand);
     let tx = c.tx + this.R.gauss() * sigma, ty = c.ty + this.R.gauss() * sigma;
     if (c.acc) { tx += (c.acc) * 0.12; ty -= Math.abs(c.acc) * 0.06; }
     const { v0, w0 } = aimPitch(c.type, release, tx, ty, mph, hand, ex.rpmScale);
@@ -218,9 +218,10 @@ export class Game {
     this.bat = { swingAt: null, aim: null, check: null, bunt: false, resolved: false, decided: false, cpu: null };
   }
 
+  // the windup's length: a quicker delivery from the stretch with runners on
+  windupT() { return this.runners.length > 0 ? 0.85 : 1.25; }
   stepWindup() {
-    const runners = this.runners.length > 0;
-    const T = runners ? 0.85 : 1.25;
+    const T = this.windupT();
     // runners take their secondary lead, a stealing runner breaks with the pitcher's first move from the stretch
     for (const r of this.runners) if (r.stealCall && this.phaseT > 0.1) { r.steal = true; r.stealCall = false; r.dir = 1; r.target = r.base + 1; r.anim = 'run'; r.v = 3; }
     if (this.phaseT >= T) {
@@ -1150,7 +1151,10 @@ export class Game {
     for (const f of this.fielders) out.push({ key: 'f' + f.pos, team: this.fieldIdx, player: f.player, x: f.x, y: f.y, z: f.z, face: f.face, anim: f.anim, at: f.at, hasBall: f.hasBall, pos: f.pos, ctrl: this.control === f });
     const ba = this.batterActor;
     const brOnField = this.runners.some((r) => r.batter && (r.delay <= 0 || r.prog > 0));
-    if (!brOnField) out.push({ key: 'batter', team: this.batIdx, player: ba.player, x: ba.x, y: 0, z: ba.z, face: ba.face, anim: ba.anim, at: ba.at, bat: true, side: this.batterSide(), aimY: (this.bat && this.bat.aim && this.bat.aim.y) || (this.aim && this.aim.y) || 0.8 });
+    if (!brOnField) out.push({ key: 'batter', team: this.batIdx, player: ba.player, x: ba.x, y: 0, z: ba.z, face: ba.face, anim: ba.anim, at: ba.at, bat: true, side: this.batterSide(), aimY: (this.bat && this.bat.aim && this.bat.aim.y) || (this.aim && this.aim.y) || 0.8,
+      // for the renderer's stride timing and bat aim (read only)
+      aimX: (this.bat && this.bat.aim && this.bat.aim.x) || (this.aim && this.aim.x) || 0, wu: this.phase === 'windup' ? this.phaseT / this.windupT() : null,
+      pt: this.phase === 'pitch' ? this.pitchT : null, tc: this.pitch && this.phase === 'pitch' ? this.pitch.tContact : null });
     for (const r of this.runners) {
       if (r.out || r.scored) continue;
       if (r.batter && !brOnField) continue;
@@ -1163,6 +1167,8 @@ export class Game {
   }
 }
 
+// where the ball leaves the pitcher's hand (m): 1.85 m in front of the rubber, on the arm side
+export function releasePoint(hand) { return [hand === 'L' ? -0.55 : 0.55, 1.78, MOUND.z - 1.85]; }
 function runTime(d, vmax) { const acc = 6.5, dAcc = vmax * vmax / (2 * acc); return d <= dAcc ? Math.sqrt(2 * d / acc) : vmax / acc + (d - dAcc) / vmax; }
 function pathVel(path, t) { const a = pathAt(path, t), b = pathAt(path, t + 0.02); return [(b[0] - a[0]) / 0.02, (b[1] - a[1]) / 0.02, (b[2] - a[2]) / 0.02]; }
 export { runTime };

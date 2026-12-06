@@ -2,9 +2,11 @@
 // socks, cleats, a modelled head and hands), merged into one SkinnedMesh per player (one draw call), coloured per team
 // through vertex colours and a per-player kit texture carrying the name, number and club wordmark. Baseball motions (windup and delivery, stance, swing,
 // check swing, bunt, run, slide-free base running, ready crouch, catcher's squat, fielding a grounder, catches, dives, wall
-// jumps, throws, umpire signals) are authored here as joint-angle keyframes and procedural cycles, then blended.
+// jumps, throws, umpire signals) are authored here as joint-angle keyframes and procedural cycles, then blended. The pitching
+// delivery and the batting stance, stride and swing are motion capture (js/mocap.js) when its clips have loaded.
 import * as THREE from '../lib/three.module.min.js';
 import { mergeGeometries } from '../lib/addons/BufferGeometryUtils.js';
+import { CLIP, pitchPose, swingPose, makePose } from './mocap.js';
 
 const BONES = ['hips', 'spine', 'chest', 'neck', 'head', 'shL', 'uaL', 'faL', 'hdL', 'shR', 'uaR', 'faR', 'hdR', 'thL', 'snL', 'ftL', 'thR', 'snR', 'ftR'];
 const PARENT = { spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck', shL: 'chest', uaL: 'shL', faL: 'uaL', hdL: 'faL', shR: 'chest', uaR: 'shR', faR: 'uaR', hdR: 'faR', thL: 'hips', snL: 'thL', ftL: 'snL', thR: 'hips', snR: 'thR', ftR: 'snR' };
@@ -378,8 +380,13 @@ function mirrorPose(p) { // left-right mirror: swap L/R, negate y and z rotation
   return q;
 }
 
-// The pose for an actor's animation at time t (s). opt: { lefty, dur, speed, gloveHigh }
-export function poseFor(anim, t, opt = {}) {
+// The pose for an actor's animation at time t (s). opt: { lefty, dur, id, target, ground, sf, aim }
+// Returns { pose, grip, bat, poles, mocap }: pose is { q: [19 quaternions], root } in the rig's model space.
+const MOCAP_PITCH = new Set(['set', 'windup', 'pitch']), MOCAP_BAT = new Set(['stance', 'swing', 'check']);
+export function isMocap(anim, bat) { return bat ? MOCAP_BAT.has(anim) && !!CLIP.swing : MOCAP_PITCH.has(anim) && !!CLIP.pitch; }
+export function poseFor(anim, t, opt = {}, out = makePose()) {
+  if (opt.bat && isMocap(anim, true)) { const p = swingPose(anim, t, opt, out); if (p) return { pose: p, bat: p.bat, poles: p.poles, mocap: true }; }
+  if (!opt.bat && opt.pitcher && isMocap(anim, false)) { const p = pitchPose(anim, t, opt, out); if (p) return { pose: p, mocap: true }; }
   let p, grip = null;
   switch (anim) {
     case 'ready': p = mix(READY, mix(READY, STAND, 0.25), (Math.sin(t * 2) + 1) * 0.1); break;
@@ -417,18 +424,27 @@ export function poseFor(anim, t, opt = {}) {
     default: p = STAND;
   }
   if (opt.lefty) p = mirrorPose(p);
-  return { pose: p, grip };
+  return { pose: eulerToQ(p, out), grip, mocap: false };
 }
 function mixGrip(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+const _eu = new THREE.Euler();
+// a keyframed (joint-angle) pose as quaternions and a hip position
+function eulerToQ(p, out) {
+  BONES.forEach((n, i) => { const a = p[n]; out.q[i].setFromEuler(_eu.set(a[0], a[1], a[2], 'YXZ')); });
+  out.root.set(0, OFF.hips[1] + p.y, 0); out.mocap = false;
+  return out;
+}
 
-// Blend the rig toward a target pose (k = 1 snaps).
+// Blend the rig toward a target pose (k = 1 snaps). The blend state is kept apart from the bones, so the arm IK that
+// later holds the bat never feeds back into it.
 export function applyPose(rig, target, k) {
-  const cur = rig.pose;
-  cur.y += (target.y - cur.y) * k;
-  for (const n of BONES) { const a = cur[n], b = target[n]; a[0] += (b[0] - a[0]) * k; a[1] += (b[1] - a[1]) * k; a[2] += (b[2] - a[2]) * k; rig.bones[n].rotation.set(a[0], a[1], a[2], 'YXZ'); }
-  rig.bones.hips.position.y = OFF.hips[1] + cur.y;
+  if (!rig.cq) { rig.cq = BONES.map((n) => rig.bones[n].quaternion.clone()); rig.croot = rig.bones.hips.position.clone(); }
+  BONES.forEach((n, i) => { const c = rig.cq[i]; if (k >= 1) c.copy(target.q[i]); else c.slerp(target.q[i], k); rig.bones[n].quaternion.copy(c); });
+  if (k >= 1) rig.croot.copy(target.root); else rig.croot.lerp(target.root, k);
+  rig.bones.hips.position.copy(rig.croot);
 }
 export const SKIN_TONES = SKINS, HAIR_TONES = HAIR;
+export { BONES, PARENT, OFF };
 
 // ----------------------------------------------------------------------------------------------- the bat path + arm IK
 // The bat is placed procedurally in the batter's model space (faces +z toward the plate; the pitcher is to the model's
@@ -488,7 +504,7 @@ export function armIK(rig, s, target, pole) {
   aimBone(ua, S, E);
   aimBone(fa, E, T);
 }
-export function placeBat(rig, bat, k, lefty) {
+export function placeBat(rig, bat, k, lefty, poles = null) {
   const g = rig.group;
   const H = new THREE.Vector3(lefty ? -k.H[0] : k.H[0], k.H[1], k.H[2]);
   const D = new THREE.Vector3(lefty ? -k.D[0] : k.D[0], k.D[1], k.D[2]).normalize();
@@ -501,6 +517,8 @@ export function placeBat(rig, bat, k, lefty) {
   const bottom = lefty ? 'R' : 'L', top = lefty ? 'L' : 'R';
   const hb = g.localToWorld(H.clone().addScaledVector(D, -0.05)), ht = g.localToWorld(H.clone().addScaledVector(D, 0.05));
   const sideX = (s) => (s === 'L' ? 0.6 : -0.6);
-  armIK(rig, bottom, hb, g.localToWorld(new THREE.Vector3(sideX(bottom), 0.6, -0.1)));
-  armIK(rig, top, ht, g.localToWorld(new THREE.Vector3(sideX(top), 0.5, -0.3)));
+  // the elbows bend toward the poles: the captured elbows when the swing is motion capture, else down and out
+  const pole = (s, y, z) => g.localToWorld(poles ? poles[s].clone() : new THREE.Vector3(sideX(s), y, z));
+  armIK(rig, bottom, hb, pole(bottom, 0.6, -0.1));
+  armIK(rig, top, ht, pole(top, 0.5, -0.3));
 }
