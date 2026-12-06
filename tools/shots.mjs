@@ -1,6 +1,7 @@
 // Headless screenshots of everything worth looking at: the batting view mid-pitch, contact and the ball in flight, a
-// fielder diving or catching, a throw to first, the pitching meter, the home run derby, a stadium overview and the phone
-// landscape layouts.        node tools/shots.mjs        (writes shots/*.png)
+// fielder diving or catching, a throw to first, the pitching meter, the home run derby and the crowd celebrating it, a
+// stadium overview, a pitcher's wind-up close-up and the phone landscape layouts (on the phone 'low' quality).
+//   node tools/shots.mjs        (writes shots/*.png; then python tools/contact.py for shots/contact_sheet.jpg)
 import { launch } from './lib.mjs';
 
 const desk = await launch({ w: 1280, h: 720 });
@@ -20,6 +21,11 @@ const humanSwing = (du, early) => ev((du, early) => {
 
 // ---- 1. batting view mid-pitch
 await ev(() => window.__dd.start('quick', { home: 'away', twoP: false, difficulty: 'normal', innings: 3 }));
+// ---- 13. the pitcher's wind-up, close
+await until("g.fielders.some((f) => f.pos === 1 && f.anim === 'windup' && f.at > 0.75)");
+await ev(() => { const d = window.__dd, g = d.game, V = d.view, p = g.fielders.find((f) => f.pos === 1); V.customCam = { pos: [p.x - 4.2, 1.7, p.z - 4.6], look: [p.x, 1.25, p.z], fov: 34 }; d.render = () => { V.setCam('custom'); V.camCut = true; for (let i = 0; i < 12; i++) V.update(g, { excite: 0 }, 1 / 30); }; });
+await desk.shot('13_pitcher_windup');
+await ev(() => { window.__dd.render = window.__dd._render; });
 await until("g.phase === 'pitch' && g.pitchT > 0.2");
 await desk.shot('01_batting_midpitch');
 // ---- 2. contact and the ball in flight
@@ -27,18 +33,20 @@ await until("g.phase === 'pre'", 4000);
 for (let k = 0; k < 6; k++) {
   await until("g.phase === 'pitch'", 4000);
   await humanSwing(0.3, 0.004);
-  const hit = await until("g.phase === 'play' && g.play.t > 0.9 || g.phase === 'dead'", 600);
+  const hit = await until("g.phase === 'play' && g.play.t > 0.32 || g.phase === 'dead'", 600);
   if (await ev(() => window.__dd.game.phase === 'play' && window.__dd.game.ball.mode === 'batted')) break;
   await until("g.phase === 'pre' || g.over", 4000); void hit;
 }
-await tick(30);
+await tick(3);
 await desk.shot('02_contact_ball_in_flight');
 await until("g.phase === 'dead'", 6000);
 // ---- 3. a fielder diving or catching (CPU vs CPU until it happens)
 await ev(() => window.__dd.start('watch', { innings: 9 }));
-let got = await until("g.phase === 'play' && g.fielders.some((f) => (f.anim === 'dive' && f.at > 0.12 && f.at < 0.3) || (f.anim === 'diveCatch' && f.at < 0.2))", 120000);
+let got = await until("g.phase === 'play' && g.fielders.some((f) => (f.anim === 'dive' || f.anim === 'diveCatch') && f.at > 0.16 && f.at < 0.32)", 400000);
+// no dive came up in this many simulated plays: stage one on the next ball in play (the shortstop lays out toward the hole)
+if (!got) { await until("g.phase === 'play' && g.ball.mode === 'batted'", 200000); got = await ev(() => { const f = window.__dd.game.fielders.find((x) => x.pos === 6); f.anim = 'dive'; f.at = 0.2; f.face = Math.atan2(-1, 0.3); return true; }); }
 // a closer camera on the play, as a broadcast would cut to
-await ev(() => { const d = window.__dd, g = d.game, f = g.fielders.find((x) => x.anim === 'dive' || x.anim === 'diveCatch') || g.fielders[5]; const r = Math.hypot(f.x, f.z) || 1; d.view.customCam = { pos: [f.x - f.x / r * 11 + 3, 3.2, f.z - f.z / r * 11], look: [f.x, 0.6, f.z], fov: 42 }; const V = d.view; d.render = () => { V.setCam('custom'); V.camCut = true; for (let i = 0; i < 8; i++) V.update(g, { excite: 0.5 }, 1 / 60); }; });
+await ev(() => { const d = window.__dd, g = d.game, f = g.fielders.find((x) => x.anim === 'dive' || x.anim === 'diveCatch') || g.fielders[5]; const r = Math.hypot(f.x, f.z) || 1; d.view.customCam = { pos: [f.x - f.x / r * 7 + 2.5, 2.2, f.z - f.z / r * 7], look: [f.x, 0.45, f.z], fov: 36 }; const V = d.view; V.replay = null; d.render = () => { V.setCam('custom'); V.camCut = true; for (let i = 0; i < 8; i++) V.update(g, { excite: 0.5 }, 1 / 60); }; });
 await desk.shot(got ? '03_fielder_diving' : '03_fielder_catch');
 await ev(() => { window.__dd.render = window.__dd._render; });
 // ---- 4. a throw to first
@@ -61,6 +69,10 @@ for (let k = 0; k < 8; k++) {
   await until("g.phase === 'pre'", 4000);
 }
 await desk.shot('06_hr_derby');
+// the crowd going up for it, from beside the plate
+await ev(() => { const d = window.__dd, g = d.game, V = d.view; V.customCam = { pos: [-3, 3.2, -6], look: [32, 7, 34], fov: 30 }; d.render = () => { V.setCam('custom'); V.camCut = true; for (let i = 0; i < 90; i++) V.update(g, { excite: 1 }, 1 / 60); }; });
+await desk.shot('14_hr_crowd');
+await ev(() => { window.__dd.render = window.__dd._render; });
 // the home-run replay
 await until("g.phase === 'dead'", 2000);
 await ev(() => { const d = window.__dd; for (let i = 0; i < 100; i++) d.tick(1, 1 / 60); });
@@ -73,7 +85,7 @@ errors.push(...desk.errors);
 await desk.browser.close();
 
 // ---- 9. phone landscape
-const ph = await launch({ w: 844, h: 390, touch: true, dpr: 2 });
+const ph = await launch({ w: 844, h: 390, touch: true, dpr: 2, query: 'q=low' });
 await ph.ev(() => window.__dd.start('quick', { home: 'away', twoP: false, difficulty: 'normal', innings: 3 }));
 await ph.ev(() => { const d = window.__dd, g = d.game; for (let i = 0; i < 8000 && !(g.phase === 'pitch' && g.pitchT > 0.18); i++) d.sim(1); });
 await ph.shot('09_phone_batting');

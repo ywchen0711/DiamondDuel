@@ -7,7 +7,7 @@ const require = createRequire('C:/WulinBricks/package.json');
 const puppeteer = require('puppeteer-core');
 export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1')), '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.mp3': 'audio/mpeg', '.jpg': 'image/jpeg', '.json': 'application/json' };
-export async function launch({ w = 1280, h = 720, touch = false, dpr = 1, query = '', url = null } = {}) {
+export async function launch({ w = 1280, h = 720, touch = false, dpr = 1, query = 'q=med', url = null } = {}) {
   const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new',
     args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
   const page = await browser.newPage();
