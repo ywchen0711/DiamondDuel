@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>鑽石對決 Diamond Duel</title>
+  <meta name="description" content="鑽石對決：3D 擬真棒球。即時打擊對決、投球計量、守備與跑壘。Diamond Duel: real-time 3D baseball with physics-based pitching and hitting.">
+  <meta name="theme-color" content="#0f1a2b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2228%22 fill=%22%23f4f1e6%22/%3E%3Cpath d=%22M14 14q12 18 0 36M50 14q-12 18 0 36%22 stroke=%22%23c8282c%22 stroke-width=%223%22 fill=%22none%22/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=Oswald:wght@500;700&display=swap" rel="stylesheet">
+<!-- stamp:begin (tools/stamp.mjs writes this block; do not edit by hand) -->
+<link rel="stylesheet" href="style.css?v=2c2f2cb14d">
+<script type="importmap">{"imports":{"./js/ai.js":"./js/ai.js?v=0d4dbdc6fb","./js/assets.js":"./js/assets.js?v=b831197035","./js/audio.js":"./js/audio.js?v=3e705b2817","./js/batting.js":"./js/batting.js?v=6a8a81256d","./js/field.js":"./js/field.js?v=dd05cd9a3f","./js/game.js":"./js/game.js?v=7a48d8f895","./js/i18n.js":"./js/i18n.js?v=46e86bd7d7","./js/input.js":"./js/input.js?v=9756c68d58","./js/main.js":"./js/main.js?v=9946358093","./js/physics.js":"./js/physics.js?v=8a2629e281","./js/render.js":"./js/render.js?v=395493583d","./js/rig.js":"./js/rig.js?v=0a0db422c4","./js/stadium.js":"./js/stadium.js?v=2be9691981","./js/teams.js":"./js/teams.js?v=205fe508e7","./js/util.js":"./js/util.js?v=8caca4cd36","./lib/addons/BufferGeometryUtils.js":"./lib/addons/BufferGeometryUtils.js?v=ece2b45476","./lib/three.module.min.js":"./lib/three.module.min.js?v=2992ecd75d"}}</script>
+<script>window.__ASSET_V = {"assets/sfx/bat1.mp3":"e266ed0f5f","assets/sfx/bat2.mp3":"6176abcff4","assets/sfx/cheer1.mp3":"3f485caf08","assets/sfx/cheer2.mp3":"f8457950c6","assets/sfx/crowd.mp3":"448f33fd50","assets/sfx/glove1.mp3":"940949aeda","assets/sfx/glove2.mp3":"d5ce9ab304","assets/sfx/glove3.mp3":"55bc65e297","assets/sfx/groan.mp3":"ecefe7cb63","assets/sfx/ooh.mp3":"9d41a64f56","assets/sfx/sigh.mp3":"0824980c94","assets/sfx/tap.mp3":"06356c8d4b","assets/tex/dirt.jpg":"fd175fccc8","assets/tex/grass.jpg":"6c8bd6e481"};</script>
+<script>
+// shown only if the code fails to load (window.__booted is set by the entry module once it runs)
+(function () {
+  function fail(why) {
+    if (window.__booted || document.getElementById('bootfail')) return;
+    var d = document.createElement('div'); d.id = 'bootfail';
+    d.style.cssText = 'position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0f1a2b;color:#f2f5f8;font:16px sans-serif;text-align:center;padding:16px';
+    d.innerHTML = '<div>載入失敗，可能是瀏覽器還留著舊版的檔案。<br>Loading failed (an old cached copy?).</div><button style="font:inherit;padding:8px 18px;border-radius:6px;border:1px solid #f2c230;background:#1b2a40;color:#f2f5f8">重新載入 Reload</button><div style="font-size:12px;opacity:.6"></div>';
+    d.querySelector('div:last-child').textContent = String(why || '').slice(0, 160);
+    d.querySelector('button').onclick = function () { location.reload(); };
+    (document.body || document.documentElement).appendChild(d);
+  }
+  window.__bootFail = fail;
+  addEventListener('error', function (e) { if (!window.__booted) fail(e.message || (e.target && e.target.src) || 'error'); }, true);
+  addEventListener('unhandledrejection', function (e) { if (!window.__booted) fail(e.reason && e.reason.message); });
+})();
+</script>
+<script type="module" src="./js/main.js?v=9946358093"></script>
+<!-- stamp:end -->
+</head>
+<body>
+  <canvas id="cv"></canvas>
+  <div id="hud" hidden>
+    <div id="bug"></div>
+    <div id="info"></div>
+    <div id="call"></div>
+    <div id="names"><div id="batName"></div><div id="pitName"></div></div>
+    <div id="mini"></div>
+    <div id="pitchPick"></div>
+    <div id="meter" hidden><div class="track"><div class="acc"></div><div class="pow"></div><div class="needle"></div></div><div class="lbl"></div></div>
+    <div id="help"></div>
+    <div id="touch"></div>
+    <button id="pauseBtn" aria-label="pause">II</button>
+  </div>
+  <div id="screen" class="screen"></div>
+  <div id="rotate">請將手機轉為橫向<br>Rotate to landscape</div>
+</body>
+</html>
