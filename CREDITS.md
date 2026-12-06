@@ -1,8 +1,9 @@
 # Credits
 
 *鑽石對決 Diamond Duel* is an original game. Its code, players, teams, league, stadium, character models and animation,
-flight model, UI and organ music are made for this game. All teams and players are fictional; no real league, club,
-logo or player is used. The third-party pieces are listed below, each licence checked on its source page.
+flight model, UI and organ music are made for this game. All teams, players and the sponsors on the outfield wall and
+ribbon boards (Tidepeak Tea, Banyan Trust, Yumbo Noodles, Ferrovane Tires, Sunbird Milk, Koiwave Mobile, Mangrove Air,
+Orchid Rail) are fictional; no real league, club, company, logo or player is used. The third-party pieces are listed below, each licence checked on its source page.
 
 ## Code
 
@@ -13,12 +14,15 @@ logo or player is used. The third-party pieces are listed below, each licence ch
 
 ## Textures (`assets/tex/`)
 
-Downscaled to 512×512 colour maps; the field itself is painted in code on top of them.
+The colour and normal maps are downscaled to 512×512; the field itself is painted in code on top of them. The sky is
+the upper hemisphere (+90° to −6°) of the 4K HDR, tone-mapped (ACES fit) to a 4096×1092 JPEG; the game uses it for the
+sky dome and, rendered over a grass-and-stands ground, as the image-based environment light.
 
 | File | Asset | Author | Licence | Source |
 |---|---|---|---|---|
-| `grass.jpg` | Grass004 | ambientCG (Lennart Demes) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://ambientcg.com/view?id=Grass004> |
-| `dirt.jpg` | Ground054 | ambientCG (Lennart Demes) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://ambientcg.com/view?id=Ground054> |
+| `grass.jpg`, `grass_n.jpg` | Grass004 (colour, NormalGL) | ambientCG (Lennart Demes) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://ambientcg.com/view?id=Grass004> |
+| `dirt.jpg`, `dirt_n.jpg` | Ground054 (colour, NormalGL) | ambientCG (Lennart Demes) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://ambientcg.com/view?id=Ground054> |
+| `sky.jpg` | Kloofendal 48d Partly Cloudy (Pure Sky) | Greg Zaal (original), Jarod Guest (sky edits) / Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | <https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky> |
 
 ## Sounds (`assets/sfx/`)
 

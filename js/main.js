@@ -18,7 +18,18 @@ const SAVE = (k, v) => { try { localStorage.setItem('dd.' + k, v); } catch (e) {
 const input = new Input(cv);
 if (input.isTouch) document.body.classList.add('touch');
 const qs = new URLSearchParams(location.search);
-let quality = qs.get('q') || LS('q', input.isTouch ? 'low' : 'med');
+// default quality: low on phones and on software or weak GPUs, medium elsewhere (the player's own choice always wins)
+function autoQuality() {
+  if (input.isTouch) return 'low';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+    if (!gl) return 'low';
+    const ext = gl.getExtension('WEBGL_debug_renderer_info'), name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    if (/swiftshader|llvmpipe|softpipe|software|microsoft basic|mali-[4t]|adreno \(tm\) [1-5]\d\d|powervr|intel.*hd graphics [1-5]\d{2,3}/i.test(String(name))) return 'low';
+  } catch (e) { return 'med'; }
+  return 'med';
+}
+let quality = qs.get('q') || LS('q', null) || autoQuality();
 let view = new View(cv, quality);
 const S = { innings: +LS('inn', 3), difficulty: LS('diff', 'normal'), you: +LS('you', 0), opp: +LS('opp', 1), home: LS('homeSide', 'home'), twoP: false, derbyHitter: 3, duelPitcher: 0 };
 let game = null, demo = null, gmode = null, paused = false, speed = 1, acc = 0;
@@ -109,7 +120,8 @@ function creditsScreen(back) {
   <p>${EN ? 'All code, players, teams, stadium, animation and organ music are original to this game. Third-party pieces:' : '程式、球員、球隊、球場、動作與風琴音樂皆為本遊戲原創。使用的外部素材：'}</p>
   <ul>
   <li>three.js r160 — MIT License — © three.js authors — <a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener">github.com/mrdoob/three.js</a></li>
-  <li>${EN ? 'Grass texture' : '草皮貼圖'} "Grass004", ${EN ? 'dirt texture' : '紅土貼圖'} "Ground054" — ambientCG (Lennart Demes) — CC0 — <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></li>
+  <li>${EN ? 'Grass texture and normal map' : '草皮貼圖與法線貼圖'} "Grass004", ${EN ? 'dirt texture and normal map' : '紅土貼圖與法線貼圖'} "Ground054" — ambientCG (Lennart Demes) — CC0 — <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientcg.com</a></li>
+  <li>${EN ? 'Sky panorama' : '天空全景'} "Kloofendal 48d Partly Cloudy (Pure Sky)" — Greg Zaal, Jarod Guest / Poly Haven — CC0 — <a href="https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky" target="_blank" rel="noopener">polyhaven.com</a></li>
   <li>${EN ? 'Sounds (Freesound, all CC0)' : '音效（Freesound，皆為 CC0）'}: "Bat_hit2" hashtagsmcgee; "Softball/Baseball Hit" bowlingballout; "Hit a ball" Breviceps; "Baseball Into Glove.aif" keus92; "Glove Catch 12 FF003.aif" martinimeniscus; "BaseballGame.wav" eeease; "Crowd Cheer" FoolBoyMedia; "Cheer 1 short.wav" jayfrosting; "Group Groan 1" CHallSmith; "Crowd Sigh In Disappointment" ShangusBurger; "Crowd Ooohs and Ahhhs in Excitement" noah0189</li>
   <li>${EN ? 'Fonts' : '字型'}: Noto Sans TC, Oswald — SIL Open Font License — Google Fonts</li>
   <li>${EN ? 'Physics after Alan M. Nathan\'s published baseball aerodynamics (drag and lift fits).' : '物理模型參考 Alan M. Nathan 公開的棒球空氣力學（阻力與升力擬合）。'}</li>

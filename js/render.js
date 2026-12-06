@@ -1,16 +1,17 @@
 // The 3D view: renderer, lights, the ballpark, a rig per player, the ball (with seams that spin about the real spin axis),
 // its trail and shadow, the strike zone and swing cursor, markers, broadcast cameras and the home-run replay.
 import * as THREE from '../lib/three.module.min.js';
-import { buildStadium } from './stadium.js';
-import { buildPlayer, makeBat, poseFor, applyPose, batPath, placeBat } from './rig.js';
+import { buildStadium, SUN_DIR } from './stadium.js';
+import { buildPlayer, makeBat, makeGlove, makeHeadwear, makeMask, catcherGear, kitTexture, poseFor, applyPose, batPath, placeBat } from './rig.js';
 import { PLATE_FRONT, ZONE, BALL_R, BASES, MOUND, POS_NAMES } from './field.js';
 import { PITCHES, pathAt } from './physics.js';
 
 export const QUALITY = {
-  low: { dpr: 1, shadows: false, aniso: 2, fieldTex: 1536, infTex: 1024, rows: 14, crowdFill: 0.45, crowdDetail: false, aa: false },
-  med: { dpr: 1.5, shadows: false, aniso: 4, fieldTex: 2048, infTex: 2048, rows: 20, crowdFill: 0.65, crowdDetail: true, aa: true },
-  high: { dpr: 2, shadows: true, aniso: 8, fieldTex: 4096, infTex: 2048, rows: 26, crowdFill: 0.8, crowdDetail: true, aa: true },
+  low: { dpr: 1, shadows: false, shadowMap: 0, ibl: false, normals: false, aniso: 2, fieldTex: 1536, infTex: 1024, rows: 14, crowdFill: 0.45, crowdDetail: false, aa: false, seg: 8, city: false },
+  med: { dpr: 1.5, shadows: true, shadowMap: 2048, ibl: true, normals: true, aniso: 4, fieldTex: 2048, infTex: 2048, rows: 20, crowdFill: 0.65, crowdDetail: true, aa: true, seg: 12, city: true },
+  high: { dpr: 2, shadows: true, shadowMap: 4096, ibl: true, normals: true, aniso: 8, fieldTex: 4096, infTex: 2048, rows: 26, crowdFill: 0.8, crowdDetail: true, aa: true, seg: 14, city: true },
 };
+
 
 function seamTexture() {
   const W = 512, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -33,31 +34,64 @@ function seamTexture() {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+// the height of the mound's surface under (x, z) (same profile as the mound mesh), so the pitcher stands on top of it
+function moundY(x, z) { const d = Math.hypot(x - MOUND.x, z - MOUND.z) / MOUND.r; return d < 1 ? MOUND.h * (1 - Math.pow(d, 2.2)) : 0; }
+
 export class View {
   constructor(canvas, quality = 'med') {
     this.canvas = canvas; this.qname = quality; this.Q = QUALITY[quality] || QUALITY.med;
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.Q.aa, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.Q.dpr));
-    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.95;
     r.shadowMap.enabled = this.Q.shadows; r.shadowMap.type = THREE.PCFSoftShadowMap;
     const s = this.scene = new THREE.Scene();
-    s.fog = new THREE.Fog('#c9d8e6', 260, 900);
+    s.fog = new THREE.Fog('#c6d3e0', 220, 950);
     this.cam = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 2000);
-    s.add(new THREE.HemisphereLight('#dbe9ff', '#5c6b3c', 1.15));
-    const sun = this.sun = new THREE.DirectionalLight('#fff3dd', 2.2);
-    sun.position.set(60, 90, -40); sun.target.position.set(0, 0, 30); s.add(sun, sun.target);
-    if (this.Q.shadows) { sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); const sc = sun.shadow.camera; sc.left = -60; sc.right = 60; sc.top = 70; sc.bottom = -50; sc.near = 10; sc.far = 260; sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02; }
-    this.playerMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.propMat = { bat: new THREE.MeshLambertMaterial({ color: '#c99a5b' }), glove: new THREE.MeshLambertMaterial({ color: '#7a4a22' }), helmet: null };
+    this.hemi = new THREE.HemisphereLight('#cfe2ff', '#5f6b3e', 0.55); s.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight('#fff1dc', 3.1);
+    sun.position.copy(SUN_DIR).multiplyScalar(150); sun.target.position.set(0, 0, 0); s.add(sun, sun.target);
+    this.shadowSize = 0;
+    if (this.Q.shadows) { sun.castShadow = true; sun.shadow.mapSize.set(this.Q.shadowMap, this.Q.shadowMap); const sc = sun.shadow.camera; sc.near = 20; sc.far = 320; sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.035; sun.shadow.radius = 2; this.setShadowSize(40); }
+    this.propMat = {
+      bat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0 }),
+      glove: new THREE.MeshStandardMaterial({ color: '#7a4a22', roughness: 0.62, metalness: 0 }),
+      catchGlove: new THREE.MeshStandardMaterial({ color: '#3a2a20', roughness: 0.6, metalness: 0 }),
+      mask: new THREE.MeshStandardMaterial({ color: '#1c1d20', roughness: 0.45, metalness: 0.5 }),
+    };
+    this.capMats = new Map();
     this.rigs = new Map();
     this.camMode = 'tv'; this.camPos = new THREE.Vector3(0, 6, -20); this.camLook = new THREE.Vector3(0, 1, 20);
     this.replayBuf = []; this.replay = null;
     this.makeBall(); this.makeOverlays(); this.makeUmps();
-    this.blobs = new THREE.InstancedMesh(new THREE.CircleGeometry(0.42, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.28, depthWrite: false }), 40);
+    this.blobs = new THREE.InstancedMesh(new THREE.CircleGeometry(0.42, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: this.Q.shadows ? 0.16 : 0.28, depthWrite: false }), 40);
     this.blobs.renderOrder = 1; this.blobs.frustumCulled = false; s.add(this.blobs);
     this.shake = 0;
   }
-  async init() { this.stadium = await buildStadium(this.scene, this.Q); }
+  async init() {
+    this.stadium = await buildStadium(this.scene, this.Q);
+    // image-based ambient light and reflections from the sky panorama over a grass-and-stands ground (on low quality a
+    // brighter sky/ground fill stands in for it: the per-pixel environment lookups are the costliest part on weak GPUs)
+    if (this.Q.ibl) {
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pm.fromScene(this.stadium.envScene, 0.035).texture;
+      pm.dispose();
+    } else { this.hemi.intensity = 1.35; this.hemi.color.set('#d8e6ff'); }
+  }
+  // the sun's shadow box follows the action, so a 2k map stays crisp wherever the camera looks
+  setShadowSize(sz) {
+    if (!this.Q.shadows || Math.abs(sz - this.shadowSize) < 0.5) return;
+    this.shadowSize = sz; const sc = this.sun.shadow.camera; sc.left = -sz; sc.right = sz; sc.top = sz; sc.bottom = -sz; sc.updateProjectionMatrix();
+  }
+  updateSun(look) {
+    if (!this.Q.shadows) return;
+    const sz = this.replay ? 60 : { bat: 34, pitch: 30, custom: 30, tv: 34, field: 62, overview: 150, menu: 150 }[this.camMode] || 60;
+    this.setShadowSize(sz);
+    // snap the target to whole shadow-map texels so shadows do not crawl as the camera pans
+    const step = (2 * sz) / this.Q.shadowMap, t = this.sun.target.position;
+    const tgt = this.camMode === 'overview' || this.camMode === 'menu' ? new THREE.Vector3(0, 0, 50) : look;
+    t.set(Math.round(tgt.x / step) * step, 0, Math.round(tgt.z / step) * step);
+    this.sun.position.copy(t).addScaledVector(SUN_DIR, 150);
+  }
 
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
@@ -67,16 +101,18 @@ export class View {
   // ---------------------------------------------------------------------------------------------- the ball
   makeBall() {
     const s = this.scene;
-    this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 20, 14), new THREE.MeshLambertMaterial({ map: seamTexture(), emissive: '#2a2a2a' }));
+    this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 20, 14), new THREE.MeshStandardMaterial({ map: seamTexture(), roughness: 0.55, metalness: 0, emissive: '#3a3a3a' }));
     this.ball.castShadow = false; s.add(this.ball);
     { const hc = document.createElement('canvas'); hc.width = hc.height = 64; const x = hc.getContext('2d'); const gr = x.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
       this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(hc), depthWrite: false, transparent: true })); this.halo.renderOrder = 5; s.add(this.halo); }
     this.ballShadow = new THREE.Mesh(new THREE.CircleGeometry(0.12, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.4, depthWrite: false }));
     this.ballShadow.renderOrder = 2; s.add(this.ballShadow);
+    // the trail: a camera-facing ribbon that tapers and fades behind the ball
     const N = 28; this.trailN = N;
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-    this.trail = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.trail.frustumCulled = false; s.add(this.trail); this.trailPts = [];
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 2 * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 2 * 3), 3));
+    const ti = []; for (let i = 0; i < N - 1; i++) { const a = i * 2; ti.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } g.setIndex(ti);
+    this.trail = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    this.trail.frustumCulled = false; this.trail.renderOrder = 4; s.add(this.trail); this.trailPts = [];
     this.ballQ = new THREE.Quaternion();
   }
 
@@ -107,11 +143,17 @@ export class View {
   }
 
   makeUmps() {
-    const look = { jersey: '#1d2433', pants: '#7c818b', socks: '#111', cap: '#111', under: '#1d2433', skin: '#e0ac85', hair: '#222', trim: '#1d2433', ump: true };
+    const look = { jersey: '#1a1b1f', pants: '#50545b', socks: '#111214', cap: '#141416', under: '#1a1b1f', skin: '#e0ac85', hair: '#222', trim: '#2b2d33', shoes: '#0e0e10', shoeTrim: '#0e0e10', ump: true, bulk: 1.08 };
     this.umps = [
       { key: 'HP', x: 0, z: -2.05, face: 0, base: 0 }, { key: '1B', x: -23.5, z: 21.5, face: Math.atan2(23.5, -21.5 + 5), base: 1 },
       { key: '2B', x: -4, z: 44, face: Math.PI, base: 2 }, { key: '3B', x: 23.5, z: 21.5, face: Math.atan2(-23.5, -21.5 + 5), base: 3 },
-    ].map((u, i) => { const rig = buildPlayer({ ...look, skin: ['#e0ac85', '#c98e64', '#f1c9a5', '#a86d45'][i] }, this.playerMat); rig.group.position.set(u.x, 0, u.z); rig.group.rotation.y = u.face; this.scene.add(rig.group); return { ...u, rig, anim: u.key === 'HP' ? 'ump' : 'ready', at: 0 }; });
+    ].map((u, i) => {
+      const lk = { ...look, skin: ['#e0ac85', '#c98e64', '#f1c9a5', '#a86d45'][i] };
+      const rig = buildPlayer(lk, this.kitMat(lk), { seg: this.Q.seg }); rig.mesh.castShadow = this.Q.shadows;
+      const hw = makeHeadwear(this.capMat(look.cap, 0.75), this.capMat(look.cap, 0.3)); rig.bones.head.add(hw.cap);
+      if (u.key === 'HP') { catcherGear(rig, this.kitMat(null), { main: '#202226', edge: '#3b3e45' }, false).castShadow = this.Q.shadows; const m = makeMask(this.propMat.mask); rig.bones.head.add(m); }
+      rig.group.position.set(u.x, 0, u.z); rig.group.rotation.y = u.face; this.scene.add(rig.group); return { ...u, rig, anim: u.key === 'HP' ? 'ump' : 'ready', at: 0 };
+    });
   }
   umpSignal(call, x, z) {
     let u = this.umps[0];
@@ -124,25 +166,35 @@ export class View {
     const side = game.sides[teamIdx], t = side.team, homeSide = teamIdx === 1;
     const tone = ['#f1c9a5', '#e0ac85', '#c98e64', '#a86d45', '#7a4b2c', '#5a3620'][Math.floor(player.skin * 6)];
     const hair = ['#1a1410', '#2b1d14', '#3a2a1c', '#6a4a2a', '#141414'][Math.floor(player.hair * 5)];
+    const name = (player.en || '').split(' ')[0], team = t.en.split(' ').pop();
+    const bulk = 0.95 + Math.max(0, Math.min(1, ((player.power || 50) - 30) / 60)) * 0.12;
     return homeSide
-      ? { jersey: '#f5f4ef', pants: '#f5f4ef', socks: t.c1, cap: t.cap, under: t.c1, trim: t.c1, skin: tone, hair }
-      : { jersey: t.c1, pants: '#c3c7cd', socks: t.c1, cap: t.cap, under: t.cap, trim: t.c2, skin: tone, hair };
+      ? { jersey: '#f5f4ef', pants: '#f5f4ef', socks: t.c1, cap: t.cap, under: t.c1, trim: t.c1, skin: tone, hair, bulk, letters: { name, num: player.num, team, fg: t.c1, outline: t.c2 } }
+      : { jersey: t.c1, pants: '#c3c7cd', socks: t.c1, cap: t.cap, under: t.cap, trim: t.c2, skin: tone, hair, bulk, letters: { name, num: player.num, team, fg: '#ffffff', outline: t.c2 } };
+  }
+  kitMat(look) {
+    return new THREE.MeshStandardMaterial({ vertexColors: true, map: look ? kitTexture(look) : null, roughness: 0.8, metalness: 0, envMapIntensity: 0.9 });
+  }
+  capMat(color, rough) {
+    const k = color + rough; let m = this.capMats.get(k);
+    if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, side: rough < 0.5 ? THREE.DoubleSide : THREE.FrontSide, envMapIntensity: rough < 0.5 ? 1.3 : 0.8 }); this.capMats.set(k, m); }
+    return m;
   }
   rigFor(a, game) {
     const id = a.player.id + ':' + a.team;
     let r = this.rigs.get(id);
     if (!r) {
       const look = this.lookFor(a.player, a.team, game);
-      r = buildPlayer(look, this.playerMat);
+      r = buildPlayer(look, this.kitMat(look), { seg: this.Q.seg });
       const sc = (a.player.height || 1.85) / 1.85; r.group.scale.setScalar(sc);
       r.mesh.castShadow = this.Q.shadows;
       // glove on the non-throwing hand
-      const gg = new THREE.SphereGeometry(0.1, 10, 8); gg.scale(0.65, 1.15, 0.9);
-      r.glove = new THREE.Mesh(gg, this.propMat.glove);
-      const gh = a.player.throws === 'L' ? r.bones.hdR : r.bones.hdL; gh.add(r.glove); r.glove.position.set(0, -0.1, 0.03);
+      const lg = a.player.throws === 'L';
+      r.glove = makeGlove(this.propMat.glove, lg ? -1 : 1);
+      (lg ? r.bones.hdR : r.bones.hdL).add(r.glove);
       r.bat = makeBat(this.propMat.bat);
-      r.helmet = new THREE.Mesh(new THREE.SphereGeometry(0.128, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), new THREE.MeshLambertMaterial({ color: look.cap }));
-      r.helmet.position.set(0, 0.11, 0); r.bones.head.add(r.helmet);
+      const hw = makeHeadwear(this.capMat(look.cap, 0.75), this.capMat(look.cap, 0.28));
+      r.cap = hw.cap; r.helmet = hw.helmet; r.bones.head.add(r.cap, r.helmet);
       this.scene.add(r.group); this.rigs.set(id, r);
     }
     return r;
@@ -154,7 +206,7 @@ export class View {
     for (const a of actors) {
       const r = this.rigFor(a, game); seen.add(r);
       r.group.visible = true;
-      r.group.position.set(a.x, a.y || 0, a.z);
+      r.group.position.set(a.x, (a.y || 0) + moundY(a.x, a.z), a.z);
       // turn smoothly toward the facing
       let d = a.face - r.group.rotation.y; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       r.group.rotation.y += d * Math.min(1, dt * 14);
@@ -164,14 +216,23 @@ export class View {
       const snap = ['swing', 'windup', 'pitch', 'throw', 'check', 'dive', 'diveCatch', 'jump', 'jumpCatch', 'out', 'safe'].includes(a.anim);
       applyPose(r, pose, snap ? Math.min(1, dt * 40) : Math.min(1, dt * 12));
       // props
-      const fielding = a.key && a.key[0] === 'f';
+      const fielding = a.key && a.key[0] === 'f', isC = fielding && a.pos === 2;
+      if (isC && !r.gear) {
+        const t = game.sides[a.team].team;
+        r.gear = catcherGear(r, this.kitMat(null), { main: t.cap, edge: t.c2 }); r.gear.castShadow = this.Q.shadows;
+        r.mask = makeMask(this.propMat.mask); r.bones.head.add(r.mask);
+        r.glove.material = this.propMat.catchGlove; r.glove.scale.set(1.15, 1.05, 1.2);
+      }
+      if (r.gear) { r.gear.visible = isC; r.mask.visible = isC; }
       r.glove.visible = fielding;
-      r.helmet.visible = !fielding;
+      r.helmet.visible = !fielding || isC; r.cap.visible = fielding && !isC;
+      r.helmet.rotation.y = isC ? Math.PI : 0;
+      r.helmet.scale.x = a.bat && a.side < 0 ? -1 : 1;
       const bk = a.bat ? batPath(a.anim, a.at, a.aimY) : null;
       if (bk) { r.group.updateMatrixWorld(true); placeBat(r, r.bat, bk, lefty); r.bat.visible = true; }
       else if (r.bat.parent) r.bat.parent.remove(r.bat);
       void grip;
-      if (bi < 40) { m4.makeTranslation(a.x, 0.02, a.z); this.blobs.setMatrixAt(bi++, m4); }
+      if (bi < 40) { m4.makeTranslation(a.x, 0.02, a.z); if (this.Q.shadows) m4.scale(new THREE.Vector3(0.75, 1, 0.75)); this.blobs.setMatrixAt(bi++, m4); }
     }
     for (const r of this.rigs.values()) if (!seen.has(r)) r.group.visible = false;
     for (const u of this.umps) {
@@ -223,14 +284,19 @@ export class View {
     if (visible && (ballMode === 'pitch' || ballMode === 'batted' || ballMode === 'thrown')) this.trailPts.push(ballP.slice()); else this.trailPts.length = 0;
     while (this.trailPts.length > this.trailN) this.trailPts.shift();
     const tp = this.trail.geometry.attributes.position, tc = this.trail.geometry.attributes.color;
-    const col = new THREE.Color(ui.trailColor || '#ffffff');
-    for (let i = 0; i < this.trailN; i++) {
-      const p = this.trailPts[Math.max(0, this.trailPts.length - this.trailN + i)] || ballP || [0, -10, 0];
-      tp.setXYZ(i, p[0], p[1], p[2]);
-      const k = this.trailPts.length ? Math.max(0, (i - (this.trailN - this.trailPts.length)) / this.trailN) : 0;
-      tc.setXYZ(i, col.r * k * 0.8, col.g * k * 0.8, col.b * k * 0.8);
+    const col = new THREE.Color(ui.trailColor || '#ffffff'), cp = this.cam.position, N = this.trailN, np = this.trailPts.length;
+    const pt = (i) => this.trailPts[Math.max(0, np - N + i)] || ballP || [0, -10, 0];
+    const _d = new THREE.Vector3(), _e = new THREE.Vector3(), _s = new THREE.Vector3();
+    for (let i = 0; i < N; i++) {
+      const p = pt(i), q = pt(Math.min(N - 1, i + 1)), o = pt(Math.max(0, i - 1));
+      _d.set(q[0] - o[0], q[1] - o[1], q[2] - o[2]); _e.set(p[0] - cp.x, p[1] - cp.y, p[2] - cp.z);
+      const camD = _e.length(); _s.crossVectors(_d, _e); const sl = _s.length();
+      const k = np ? Math.max(0, (i - (N - np)) / N) : 0;
+      const w = sl > 1e-9 ? Math.max(BALL_R * 0.9, camD * (this.cam.fov / 40) * 0.0018) * k / sl : 0;
+      tp.setXYZ(i * 2, p[0] + _s.x * w, p[1] + _s.y * w, p[2] + _s.z * w); tp.setXYZ(i * 2 + 1, p[0] - _s.x * w, p[1] - _s.y * w, p[2] - _s.z * w);
+      const a = k * k * 0.75; tc.setXYZ(i * 2, col.r * a, col.g * a, col.b * a); tc.setXYZ(i * 2 + 1, col.r * a, col.g * a, col.b * a);
     }
-    tp.needsUpdate = tc.needsUpdate = true; this.trail.geometry.setDrawRange(0, this.trailN);
+    tp.needsUpdate = tc.needsUpdate = true;
     // overlays
     this.updateZone(game, ui);
     this.flash.material.opacity = Math.max(0, this.flash.material.opacity - dt * 3);
@@ -243,7 +309,20 @@ export class View {
     // crowd motion
     if (this.stadium) { const u = this.stadium.crowd.uniforms; u.uTime.value += dt; u.uExcite.value += ((ui.excite || 0) - u.uExcite.value) * Math.min(1, dt * 2); }
     this.updateCamera(game, ui, dt);
+    this.adapt();
     this.renderer.render(this.scene, this.cam);
+  }
+  // if frames run long for a few seconds, render fewer pixels (never during scripted/headless captures)
+  adapt() {
+    if (typeof window !== 'undefined' && window.__ddFreeze) return;
+    const now = performance.now(), last = this._lastFrame || now; this._lastFrame = now;
+    const ft = Math.min(0.25, (now - last) / 1000); this._ft = this._ft == null ? 1 / 60 : this._ft * 0.97 + ft * 0.03;
+    this._adaptT = (this._adaptT || 0) + ft;
+    if (this._adaptT > 3 && this._ft > 1 / 26) {
+      const r = this.renderer, pr = r.getPixelRatio();
+      if (pr > 0.76) { r.setPixelRatio(Math.max(0.75, pr - 0.25)); this.resize(); }
+      this._adaptT = 0;
+    }
   }
 
   updateZone(game, ui) {
@@ -303,6 +382,7 @@ export class View {
     c.position.copy(this.camPos);
     if (this.shake > 0) { this.shake -= dt; c.position.x += (Math.random() - 0.5) * this.shake * 0.3; c.position.y += (Math.random() - 0.5) * this.shake * 0.3; }
     c.lookAt(this.camLook); c.updateProjectionMatrix();
+    this.updateSun(this.camLook);
     // the umpire behind the plate would block the catcher's-eye camera
     this.umps[0].rig.group.visible = this.camMode !== 'bat' || !!this.replay;
   }

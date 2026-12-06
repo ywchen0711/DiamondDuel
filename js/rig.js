@@ -1,5 +1,6 @@
-// Ballplayers built in code: a 17-bone skeleton with rigidly skinned capsule body parts, merged into one SkinnedMesh per
-// player (one draw call), coloured per team through vertex colours. Baseball motions (windup and delivery, stance, swing,
+// Ballplayers built in code: a 19-bone skeleton with smoothly skinned body parts (lathed jersey, baggy pants, stirrup
+// socks, cleats, a modelled head and hands), merged into one SkinnedMesh per player (one draw call), coloured per team
+// through vertex colours and a per-player kit texture carrying the name, number and club wordmark. Baseball motions (windup and delivery, stance, swing,
 // check swing, bunt, run, slide-free base running, ready crouch, catcher's squat, fielding a grounder, catches, dives, wall
 // jumps, throws, umpire signals) are authored here as joint-angle keyframes and procedural cycles, then blended.
 import * as THREE from '../lib/three.module.min.js';
@@ -20,68 +21,158 @@ const HAIR = ['#1a1410', '#2b1d14', '#3a2a1c', '#6a4a2a', '#1a1410', '#141414'];
 
 function worldOf(name) { let p = [0, 0, 0], n = name; while (n) { const o = OFF[n]; p = [p[0] + o[0], p[1] + o[1], p[2] + o[2]]; n = PARENT[n]; } return p; }
 
-// one body part: a geometry placed in bind-pose model space, skinned to one bone, painted one colour
-function part(geo, bone, color, pos, rot) {
-  const g = geo.toNonIndexed ? geo.toNonIndexed() : geo;
-  if (rot) g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rot)));
-  g.translate(...pos);
-  const n = g.attributes.position.count, bi = BONES.indexOf(bone);
+// ----------------------------------------------------------------------------------------------- body construction
+// Every body part is an indexed geometry placed in bind-pose model space, painted one colour and skinned by a weight
+// function of the vertex position: limbs blend smoothly between the two bones either side of a joint (linear blend
+// skinning), so knees, elbows, hips and the waist bend as one continuous surface instead of separate capsules.
+const sstep = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+// weights for a vertical chain: list of [bone, yTop] from the top down; each joint blends over +-hw around yTop of the lower bone
+function chainW(list, hw) {
+  return (x, y) => {
+    for (let i = list.length - 1; i > 0; i--) {
+      const [lo, yj] = list[i], h = Array.isArray(hw) ? hw[i - 1] : hw;
+      if (y < yj + h) { const up = list[i - 1][0], k = sstep(yj - h, yj + h, y); return k > 0 ? [[lo, 1 - k], [up, k]] : [[lo, 1]]; }
+    }
+    return [[list[0][0], 1]];
+  };
+}
+const ONE = (b) => () => [[b, 1]];
+const WHITE_UV = [0.97, 0.03]; // a pure white texel in every player's kit texture
+
+function finish(g, wfn, color, keepUV) {
+  const n = g.attributes.position.count, pos = g.attributes.position;
   const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4), col = new Float32Array(n * 3);
   const c = new THREE.Color(color);
-  for (let i = 0; i < n; i++) { si[i * 4] = bi; sw[i * 4] = 1; col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+  for (let i = 0; i < n; i++) {
+    const w = wfn(pos.getX(i), pos.getY(i), pos.getZ(i));
+    for (let k = 0; k < w.length && k < 4; k++) { si[i * 4 + k] = BONES.indexOf(w[k][0]); sw[i * 4 + k] = w[k][1]; }
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'skinIndex', 'skinWeight', 'color'].includes(k)) g.deleteAttribute(k);
+  if (!keepUV || !g.attributes.uv) { const uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) { uv[i * 2] = WHITE_UV[0]; uv[i * 2 + 1] = WHITE_UV[1]; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
+  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'skinIndex', 'skinWeight', 'color'].includes(k)) g.deleteAttribute(k);
+  if (!g.index) { const idx = []; for (let i = 0; i < n; i++) idx.push(i); g.setIndex(idx); }
   return g;
 }
-const cap = (r, len, seg = 7) => new THREE.CapsuleGeometry(r, len, 3, seg);
+// a lathed tube: prof = [[radius, y], ...] from the bottom up, an elliptical cross-section (sx, sz), centred on (cx, cz)
+function tube(prof, seg, sx = 1, sz = 1, cx = 0, cz = 0) {
+  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(Math.max(r, 0.0001), y)), seg);
+  g.scale(sx, 1, sz); g.translate(cx, 0, cz); return g;
+}
+const ball = (r, seg, sx, sy, sz, x, y, z) => { const g = new THREE.SphereGeometry(r, seg, Math.max(4, Math.round(seg * 0.7))); g.scale(sx, sy, sz); g.translate(x, y, z); return g; };
+const box = (w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx || ry || rz) g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz))); g.translate(x, y, z); return g; };
 
-// A player model. look: { jersey, pants, socks, cap, under, skin, hair, ump, glove: 'L'|'R'|null, num }
-export function buildPlayer(look, mat) {
-  const W = (n) => worldOf(n);
+// The torso surface: radius (x half-width) by height, and the depth ratio. Used for the jersey and for the lettering
+// patches, which follow the same surface a few millimetres proud of it.
+const TORSO = [[0.96, 0.162], [1.04, 0.158], [1.14, 0.152], [1.24, 0.16], [1.33, 0.172], [1.4, 0.18], [1.45, 0.172], [1.49, 0.14], [1.52, 0.09], [1.54, 0.068]];
+const TORSO_D = 0.64;
+function torsoR(y) { for (let i = 0; i < TORSO.length - 1; i++) { const [y0, r0] = TORSO[i], [y1, r1] = TORSO[i + 1]; if (y <= y1) return r0 + (r1 - r0) * Math.max(0, (y - y0) / (y1 - y0)); } return TORSO[TORSO.length - 1][1]; }
+const torsoW = chainW([['neck', 9], ['chest', 1.5], ['spine', 1.27], ['hips', 1.09]], [0.035, 0.06, 0.06]);
+// a patch of the torso surface for theta in [t0, t1] (theta = +pi/2 is the chest, -pi/2 the back), y in [y0, y1],
+// textured with the canvas rectangle [px0, py0, px1, py1] of a W x H texture
+function torsoPatch(t0, t1, y0, y1, rect, W, H, bulk, lift = 0.004) {
+  const nu = 10, nv = 6, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const th = t1 - (t1 - t0) * i / nu, y = y0 + (y1 - y0) * j / nv, r = torsoR(y) * bulk + lift;
+    pos.push(r * Math.cos(th), y, r * TORSO_D * Math.sin(th));
+    uv.push((rect[0] + (rect[2] - rect[0]) * i / nu) / W, 1 - (rect[3] - (rect[3] - rect[1]) * j / nv) / H);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  // make sure the faces point outward
+  const n = g.attributes.normal, p = g.attributes.position; const mid = Math.floor(p.count / 2);
+  if (n.getX(mid) * p.getX(mid) + n.getZ(mid) * p.getZ(mid) < 0) { for (let k = 0; k < idx.length; k += 3) { const t = idx[k]; idx[k] = idx[k + 1]; idx[k + 1] = t; } g.setIndex(idx); g.computeVertexNormals(); }
+  return g;
+}
+
+// The kit texture of one player: the name and number on the back, the club's wordmark on the chest, white elsewhere.
+const KIT_W = 512, KIT_H = 256;
+export function kitTexture(look) {
+  const cv = document.createElement('canvas'); cv.width = KIT_W; cv.height = KIT_H; const c = cv.getContext('2d');
+  c.fillStyle = '#ffffff'; c.fillRect(0, 0, KIT_W, KIT_H);
+  c.fillStyle = look.jersey; c.fillRect(0, 0, 448, KIT_H);
+  const L = look.letters || {}, fg = L.fg || '#ffffff', ol = L.outline || '#000000';
+  const txt = (s, x, y, font, w, maxW) => { c.font = font; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = w; c.strokeStyle = ol; const m = c.measureText(s).width, sx = maxW && m > maxW ? maxW / m : 1; c.save(); c.translate(x, y); c.scale(sx, 1); c.strokeText(s, 0, 0); c.fillStyle = fg; c.fillText(s, 0, 0); c.restore(); };
+  // back: name arched over the number
+  if (L.name) txt(L.name.toUpperCase(), 128, 38, 'bold 50px Oswald, Arial Narrow, Arial', 7, 226);
+  if (L.num != null) txt(String(L.num), 128, 160, 'bold 140px Oswald, Arial Narrow, Arial', 12, 220);
+  // chest: wordmark with a small number below-left
+  if (L.team) txt(L.team, 352, 52, 'italic bold 52px Georgia, "Times New Roman", serif', 7, 176);
+  if (L.num != null) txt(String(L.num), 300, 128, 'bold 60px Oswald, Arial Narrow, Arial', 6, 80);
+  // piping strip and sleeve band in the trim colour
+  c.fillStyle = look.trim; c.fillRect(256, 200, 192, 56);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+const TRIM_UV = [352 / KIT_W, 1 - 228 / KIT_H];
+
+// A player model. look: { jersey, pants, socks, cap, under, trim, skin, hair, ump, shoes, bulk, letters: { name, num, team, fg, outline } }
+// opt.seg: tessellation (lower on weak devices)
+export function buildPlayer(look, mat, opt = {}) {
+  const W = (n) => worldOf(n), seg = opt.seg || 14, bulk = look.bulk || 1;
   const J = look.jersey, P = look.pants, S = look.socks, U = look.under, K = look.skin;
   const parts = [];
-  const hips = W('hips'), spine = W('spine'), chest = W('chest'), neck = W('neck'), head = W('head');
-  // trunk
-  parts.push(part(cap(0.155, 0.12, 9), 'hips', P, [hips[0], hips[1] - 0.01, hips[2]], [0, 0, Math.PI / 2]));
-  parts.push(part(new THREE.CylinderGeometry(0.165, 0.165, 0.045, 12), 'hips', '#1d1d1d', [0, hips[1] + 0.07, 0]));
-  parts.push(part(cap(0.16, 0.1, 9), 'spine', J, [0, spine[1] + 0.07, 0.005]));
-  parts.push(part(cap(0.175, 0.16, 9), 'chest', J, [0, chest[1] + 0.07, 0], [0, 0, Math.PI / 2]));
-  parts.push(part(new THREE.BoxGeometry(0.34, 0.04, 0.02), 'chest', look.trim, [0, chest[1] + 0.05, 0.168]));
-  // number patch on the back
-  parts.push(part(new THREE.BoxGeometry(0.05, 0.13, 0.01), 'chest', look.trim, [-0.04, chest[1] + 0.06, -0.178]));
-  parts.push(part(new THREE.BoxGeometry(0.05, 0.13, 0.01), 'chest', look.trim, [0.04, chest[1] + 0.06, -0.178]));
-  parts.push(part(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 8), 'neck', K, [0, neck[1] + 0.02, 0]));
-  // head, hair, cap and bill (or the umpire's mask)
-  parts.push(part(new THREE.SphereGeometry(0.105, 12, 10), 'head', K, [0, head[1] + 0.09, 0.005]));
-  parts.push(part(new THREE.SphereGeometry(0.107, 10, 8, 0, Math.PI * 2, Math.PI * 0.42, Math.PI * 0.35), 'head', look.hair, [0, head[1] + 0.085, -0.008]));
-  parts.push(part(new THREE.SphereGeometry(0.112, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), 'head', look.cap, [0, head[1] + 0.12, 0]));
-  parts.push(part(new THREE.CylinderGeometry(0.1, 0.1, 0.012, 12, 1, false, -Math.PI / 2, Math.PI), 'head', look.cap, [0, head[1] + 0.12, 0.06], [0, 0, 0]));
-  parts.push(part(new THREE.SphereGeometry(0.018, 6, 4), 'head', '#2a1a12', [0.037, head[1] + 0.1, 0.098]));
-  parts.push(part(new THREE.SphereGeometry(0.018, 6, 4), 'head', '#2a1a12', [-0.037, head[1] + 0.1, 0.098]));
-  if (look.ump) parts.push(part(new THREE.BoxGeometry(0.17, 0.15, 0.04), 'head', '#202020', [0, head[1] + 0.08, 0.11]));
-  // arms
-  for (const s of ['L', 'R']) {
-    const sh = W('sh' + s), ua = W('ua' + s), fa = W('fa' + s), hd = W('hd' + s), sg = s === 'L' ? 1 : -1;
-    parts.push(part(new THREE.SphereGeometry(0.075, 9, 7), 'sh' + s, J, [sh[0] + sg * 0.1, sh[1] - 0.01, 0]));
-    parts.push(part(cap(0.058, 0.18), 'ua' + s, U, [ua[0], ua[1] - 0.14, 0]));
-    parts.push(part(new THREE.CylinderGeometry(0.068, 0.062, 0.12, 8), 'ua' + s, J, [ua[0], ua[1] - 0.06, 0]));
-    parts.push(part(cap(0.047, 0.17), 'fa' + s, U, [fa[0], fa[1] - 0.13, 0]));
-    parts.push(part(new THREE.BoxGeometry(0.075, 0.1, 0.04), 'hd' + s, look.batGlove && !look.glove ? look.batGlove : K, [hd[0], hd[1] - 0.04, 0.005]));
-    if (look.glove === s) {
-      // the mitt: a fat padded paddle on the hand, opening toward the palm
-      const g = new THREE.SphereGeometry(0.11, 10, 8); g.scale(0.62, 1.15, 0.95);
-      parts.push(part(g, 'hd' + s, look.gloveColor || '#7a4a22', [hd[0] + sg * 0.01, hd[1] - 0.09, 0.03]));
-    }
+  const add = (g, w, col, keepUV) => parts.push(finish(g, w, col, keepUV));
+  const head = W('head');
+  // ---- trunk: the jersey, belt and the seat of the pants
+  add(tube(TORSO.map(([y, r]) => [r * bulk, y]).concat([[0.001, 1.545]]), seg + 4, 1, TORSO_D), torsoW, J);
+  add(tube([[0.168 * bulk, 0.975], [0.17 * bulk, 0.985], [0.17 * bulk, 1.025], [0.166 * bulk, 1.035]], seg + 4, 1, TORSO_D + 0.03), ONE('hips'), '#1b1b1d');
+  add(box(0.05, 0.035, 0.012, 0, 1.005, 0.168 * bulk * (TORSO_D + 0.03) + 0.004), ONE('hips'), '#c9c9c9');
+  const pelvisW = (x, y) => { if (y < 0.93 && Math.abs(x) > 0.02) { const k = sstep(0.93, 0.83, y) * 0.55; return [['hips', 1 - k], [x > 0 ? 'thL' : 'thR', k]]; } return [['hips', 1]]; };
+  add(tube([[0.001, 0.8], [0.07 * bulk, 0.808], [0.13 * bulk, 0.835], [0.16 * bulk, 0.88], [0.168 * bulk, 0.93], [0.168 * bulk, 0.985]], seg + 4, 1, 0.7), pelvisW, P);
+  // jersey trim: placket down the front and the collar
+  { const g = torsoPatch(Math.PI / 2 - 0.035, Math.PI / 2 + 0.035, 0.99, 1.47, [260, 205, 444, 250], KIT_W, KIT_H, bulk, 0.003); add(g, torsoW, '#ffffff', true); }
+  add(tube([[0.128 * bulk, 1.497], [0.13 * bulk, 1.504], [0.1, 1.522], [0.092, 1.516]], seg + 4, 1, TORSO_D * 1.04), torsoW, look.trim);
+  // back: name and number; chest: wordmark
+  if (look.letters) {
+    add(torsoPatch(-Math.PI / 2 - 0.95, -Math.PI / 2 + 0.95, 1.1, 1.45, [6, 4, 250, 250], KIT_W, KIT_H, bulk), torsoW, '#ffffff', true);
+    add(torsoPatch(Math.PI / 2 - 1.05, Math.PI / 2 + 1.05, 1.24, 1.42, [260, 6, 444, 100], KIT_W, KIT_H, bulk), torsoW, '#ffffff', true);
+    add(torsoPatch(Math.PI / 2 + 0.25, Math.PI / 2 + 0.75, 1.12, 1.22, [262, 96, 340, 160], KIT_W, KIT_H, bulk), torsoW, '#ffffff', true);
   }
-  // legs
+  // ---- neck and head
+  add(tube([[0.07, 1.46], [0.066, 1.53], [0.062, 1.6], [0.056, 1.645]], seg, 1, 1.05, 0, -0.008), chainW([['head', 9], ['neck', 1.6], ['chest', 1.5]], 0.03), K);
+  const HY = head[1] + 0.095;
+  const HW = ONE('head');
+  add(ball(0.1, seg + 2, 0.9, 1.08, 1.0, 0, HY, 0.0), HW, K);
+  add(ball(0.07, seg, 0.95, 0.75, 0.9, 0, HY - 0.06, 0.035), HW, K); // jaw and chin
+  add(new THREE.ConeGeometry(0.017, 0.045, 6).rotateX(Math.PI / 2 + 0.35).translate(0, HY - 0.012, 0.104), HW, K); // nose
+  for (const s of [1, -1]) {
+    add(ball(0.024, 8, 0.45, 1, 0.75, s * 0.09, HY - 0.005, -0.005), HW, K); // ears
+    add(ball(0.0125, 8, 1.2, 0.8, 0.6, s * 0.035, HY + 0.012, 0.092), HW, '#f4f1ea'); // eye whites
+    add(ball(0.0075, 6, 1, 1, 0.6, s * 0.035, HY + 0.012, 0.0985), HW, '#20160f'); // irises
+    add(box(0.034, 0.008, 0.01, s * 0.036, HY + 0.033, 0.094, 0.15, 0, -s * 0.08), HW, look.hair); // brows
+  }
+  add(box(0.03, 0.006, 0.006, 0, HY - 0.052, 0.098), HW, '#8a4b3c'); // mouth
+  // hair at the back and sides, below the cap line
+  add(new THREE.SphereGeometry(0.103, seg, 8, Math.PI * 0.85, Math.PI * 1.3, Math.PI * 0.3, Math.PI * 0.3).scale(0.92, 1.08, 1.02).translate(0, HY, -0.003), HW, look.hair);
+  // ---- arms: sleeve, deltoid, upper arm, forearm (the undershirt), hand
   for (const s of ['L', 'R']) {
-    const th = W('th' + s), sn = W('sn' + s), ft = W('ft' + s);
-    parts.push(part(cap(0.085, 0.3), 'th' + s, P, [th[0], th[1] - 0.22, 0]));
-    parts.push(part(cap(0.066, 0.12), 'sn' + s, P, [sn[0], sn[1] - 0.09, 0]));
-    parts.push(part(cap(0.056, 0.22), 'sn' + s, S, [sn[0], sn[1] - 0.25, -0.005]));
-    parts.push(part(new THREE.BoxGeometry(0.1, 0.075, 0.27), 'ft' + s, look.shoes || '#141414', [ft[0], ft[1] + 0.0, 0.06]));
+    const ua = W('ua' + s), hd = W('hd' + s), sg = s === 'L' ? 1 : -1, x = ua[0];
+    const armW = chainW([['chest', 9], ['ua' + s, 1.445], ['fa' + s, 1.15], ['hd' + s, 0.89]], [0.02, 0.045, 0.025]);
+    add(ball(0.066, seg, 1, 1.05, 1.02, x - sg * 0.012, 1.42, 0), ONE('ua' + s), J);
+    add(tube([[0.001, 1.235], [0.074, 1.24], [0.072, 1.27], [0.072, 1.36], [0.07, 1.44], [0.04, 1.47]], seg, 1, 1, x, 0), armW, J);
+    add(tube([[0.074, 1.235], [0.0755, 1.248], [0.0745, 1.262], [0.073, 1.258]], seg, 1, 1, x, 0), armW, look.trim);
+    add(tube([[0.038, 0.885], [0.041, 0.93], [0.047, 1.02], [0.05, 1.1], [0.051, 1.17], [0.054, 1.26]], seg, 1, 1, x, 0), armW, U);
+    // hand: palm, fingers and thumb, palm facing the body
+    const hc = look.batGlove && !look.glove ? look.batGlove : K;
+    add(box(0.032, 0.085, 0.078, x, hd[1] - 0.045, 0.004), ONE('hd' + s), hc);
+    add(box(0.028, 0.075, 0.074, x - sg * 0.006, hd[1] - 0.115, 0.008, 0, 0, sg * 0.18), ONE('hd' + s), hc);
+    add(box(0.022, 0.06, 0.024, x - sg * 0.016, hd[1] - 0.05, 0.048, -0.5, 0, sg * 0.35), ONE('hd' + s), hc);
+    if (look.glove === s) { const g = gloveGeo(sg); g.translate(x, hd[1], 0); add(g, ONE('hd' + s), look.gloveColor || '#7a4a22'); }
+  }
+  // ---- legs: baggy pant leg over thigh and knee, stirrup socks, cleats
+  for (const s of ['L', 'R']) {
+    const th = W('th' + s), ft = W('ft' + s), x = th[0];
+    const legW = chainW([['hips', 9], ['th' + s, 0.94], ['sn' + s, 0.5], ['ft' + s, 0.08]], [0.05, 0.06, 0.035]);
+    add(tube([[0.001, 0.33], [0.064, 0.335], [0.07, 0.36], [0.074, 0.42], [0.078, 0.5], [0.083, 0.6], [0.09, 0.72], [0.096 * bulk, 0.84], [0.1 * bulk, 0.93], [0.06, 0.97]], seg, 1, 1.02, x, 0.002), legW, P);
+    // socks in the club colour with a band of stripes below the pant leg
+    add(tube([[0.043, 0.07], [0.047, 0.11], [0.056, 0.2], [0.06, 0.28], [0.062, 0.36], [0.058, 0.38]], seg, 1, 1.05, x, -0.004), legW, S);
+    add(tube([[0.0605, 0.262], [0.0665, 0.27], [0.0675, 0.3], [0.0618, 0.307]], seg, 1, 1.05, x, -0.004), legW, look.trim === S ? '#f4f4f0' : look.trim);
+    // cleat: rounded upper, sole, heel
+    add(ball(0.06, seg, 0.85, 0.72, 2.25, x, 0.052, 0.048), ONE('ft' + s), look.shoes || '#141416');
+    add(box(0.098, 0.022, 0.285, x, 0.012, 0.05), ONE('ft' + s), '#e8e8e4');
+    add(box(0.101, 0.012, 0.12, x, 0.06, 0.035), ONE('ft' + s), look.shoeTrim || '#e8e8e4');
   }
   const geo = mergeGeometries(parts, false);
   geo.computeBoundingSphere(); geo.boundingSphere.radius = 2.5;
@@ -94,16 +185,91 @@ export function buildPlayer(look, mat) {
   mesh.bind(skel);
   mesh.frustumCulled = false;
   const group = new THREE.Group(); group.add(mesh);
-  return { group, mesh, bones, pose: newPose(), look };
+  return { group, mesh, bones, skel, pose: newPose(), look };
+}
+
+// Extra skinned layers bound to a rig's skeleton (catcher's gear, the plate umpire's protector). parts: [[geo, weightFn, colour]]
+function layer(rig, parts, mat) {
+  const geo = mergeGeometries(parts.map(([g, w, c]) => finish(g, w, c)), false);
+  const m = new THREE.SkinnedMesh(geo, mat); m.frustumCulled = false;
+  rig.group.add(m); rig.group.updateMatrixWorld(true); m.bind(rig.skel, rig.mesh.bindMatrix);
+  return m;
+}
+// catcher's (or umpire's) chest protector and shin guards
+export function catcherGear(rig, mat, colors = {}, shins = true) {
+  const c1 = colors.main || '#1d2433', c2 = colors.edge || '#9aa3ad';
+  const p = [];
+  const torsoFront = (y0, y1, t0, t1, lift, col) => { const g = torsoPatch(t0, t1, y0, y1, [0, 0, 1, 1], 1, 1, rig.look.bulk || 1, lift); p.push([g, torsoW, col]); };
+  torsoFront(1.02, 1.5, Math.PI / 2 - 1.15, Math.PI / 2 + 1.15, 0.03, c1);
+  torsoFront(1.0, 1.02, Math.PI / 2 - 1.1, Math.PI / 2 + 1.1, 0.031, c2);
+  p.push([ball(0.1, 10, 1.25, 0.32, 0.6, 0, 1.49, 0.07), ONE('chest'), c1]);
+  if (shins) for (const s of ['L', 'R']) {
+    const x = worldOf('th' + s)[0], legW = chainW([['th' + s, 9], ['sn' + s, 0.5], ['ft' + s, 0.08]], [0.03, 0.03]);
+    p.push([tube([[0.001, 0.1], [0.07, 0.11], [0.082, 0.2], [0.086, 0.34], [0.084, 0.44], [0.001, 0.47]], 10, 1.05, 0.8, x, 0.03), legW, c1]);
+    p.push([ball(0.06, 10, 1.1, 1.1, 0.9, x, 0.5, 0.06), legW, c1]);
+    p.push([box(0.12, 0.05, 0.16, x, 0.09, 0.07), ONE('ft' + s), c1]);
+  }
+  return layer(rig, p, mat);
 }
 
 // ----------------------------------------------------------------------------------------------- props
+// A fielder's glove around the hand origin (hand hangs along -y, palm facing the body; sg = +1 for the left hand).
+function gloveGeo(sg) {
+  const parts = [];
+  // the palm pad and back, as one fat paddle
+  parts.push(ball(0.1, 12, 0.42, 1.0, 0.68, -sg * 0.004, -0.11, 0.01));
+  // four fingers fanned at the top
+  for (let i = 0; i < 4; i++) { const g = new THREE.CapsuleGeometry(0.022, 0.1, 3, 8); g.rotateX((i - 1.5) * 0.12); g.translate(-sg * 0.006, -0.19 - Math.abs(i - 1.5) * -0.008, -0.045 + i * 0.03); parts.push(g); }
+  // thumb out to the front, web between thumb and fingers
+  { const g = new THREE.CapsuleGeometry(0.024, 0.09, 3, 8); g.rotateX(-0.75); g.translate(-sg * 0.01, -0.11, 0.085); parts.push(g); }
+  parts.push(box(0.012, 0.07, 0.06, -sg * 0.026, -0.17, 0.062, 0.4, 0, 0));
+  // wrist strap
+  parts.push(ball(0.05, 10, 0.8, 0.5, 1.0, 0, -0.035, 0.004));
+  return mergeGeometries(parts.map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal'].includes(k)) g.deleteAttribute(k); return g.index ? g : g; }), false);
+}
+export function makeGlove(mat, sg) {
+  const g = gloveGeo(sg); const m = new THREE.Mesh(g, mat); m.castShadow = true; return m;
+}
+
+// Headwear on the head bone (local space; the head centre is ~0.095 m above the bone). Returns { cap, helmet }.
+export function makeHeadwear(capMat, helmetMat) {
+  const HY = 0.095;
+  // ball cap: a soft crown, a curved brim, the button, and the club initial on the front panel
+  const crown = new THREE.SphereGeometry(0.106, 18, 9, 0, Math.PI * 2, 0, Math.PI * 0.5); crown.scale(0.97, 0.78, 1.04); crown.translate(0, HY + 0.028, -0.004);
+  const brim = new THREE.CylinderGeometry(0.1, 0.1, 0.008, 18, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+  { const p = brim.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setXYZ(i, x * 0.92, p.getY(i) - Math.max(0, z) * 0.12 - x * x * 1.6, z * 0.75 + 0.012); } brim.computeVertexNormals(); }
+  brim.translate(0, HY + 0.03, 0.05);
+  const button = new THREE.SphereGeometry(0.01, 6, 4).translate(0, HY + 0.11, -0.004);
+  const cap = new THREE.Group();
+  cap.add(new THREE.Mesh(mergeGeometries([crown, brim, button].map((g) => { g.deleteAttribute('uv'); return g; })), capMat));
+  // batting helmet: glossy shell, short brim, the ear flap on the side facing the pitcher (+x for a right-handed hitter)
+  const shell = new THREE.SphereGeometry(0.124, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); shell.scale(0.98, 0.92, 1.08); shell.translate(0, HY + 0.012, -0.01);
+  const hb = new THREE.CylinderGeometry(0.115, 0.115, 0.01, 16, 1, false, -Math.PI * 0.32, Math.PI * 0.64);
+  { const p = hb.attributes.position; for (let i = 0; i < p.count; i++) { const z = p.getZ(i); p.setY(i, p.getY(i) - Math.max(0, z) * 0.1); } hb.computeVertexNormals(); }
+  hb.translate(0, HY + 0.012, 0.035);
+  const flap = new THREE.SphereGeometry(0.126, 12, 8, Math.PI * 0.72, Math.PI * 0.4, Math.PI * 0.5, Math.PI * 0.26); flap.scale(1.0, 1.05, 1.06); flap.translate(0, HY + 0.01, -0.012);
+  const helmet = new THREE.Group();
+  helmet.add(new THREE.Mesh(mergeGeometries([shell, hb, flap].map((g) => { g.deleteAttribute('uv'); return g; })), helmetMat));
+  for (const m of [...cap.children, ...helmet.children]) m.castShadow = true;
+  return { cap, helmet };
+}
+// A catcher's/umpire's mask: padded frame and a bar cage, worn over a backwards helmet (catcher) or cap (umpire).
+export function makeMask(mat) {
+  const HY = 0.095, parts = [];
+  for (let i = 0; i < 4; i++) parts.push(new THREE.TorusGeometry(0.11, 0.0055, 4, 16, Math.PI * 0.8).rotateZ(Math.PI * 0.1).rotateX(Math.PI / 2).scale(1, 1, 1).translate(0, HY + 0.04 - i * 0.045, 0.0).scale(0.95, 1, 1.12));
+  for (const x of [-0.035, 0.035]) parts.push(new THREE.BoxGeometry(0.007, 0.18, 0.007).translate(x, HY - 0.025, 0.125));
+  parts.push(new THREE.TorusGeometry(0.1, 0.014, 5, 18).scale(0.85, 1.1, 1).translate(0, HY - 0.02, 0.105));
+  const g = mergeGeometries(parts.map((p) => { p.deleteAttribute('uv'); return p; }));
+  const m = new THREE.Mesh(g, mat); m.castShadow = true; return m;
+}
+
 export function makeBat(mat) {
-  const pts = [];
-  // a profile from knob to barrel end (length 0.86 m), lathed
-  const prof = [[0.0, 0.0], [0.024, 0.0], [0.026, 0.012], [0.013, 0.02], [0.012, 0.25], [0.016, 0.42], [0.026, 0.58], [0.032, 0.7], [0.033, 0.84], [0.03, 0.86], [0.0, 0.862]];
-  for (const [r, y] of prof) pts.push(new THREE.Vector2(r, y));
-  const g = new THREE.LatheGeometry(pts, 10);
+  // a profile from knob to barrel end (length 0.86 m), lathed: grip tape up the handle, maple barrel, a cupped end
+  const prof = [[0.0, 0.0], [0.024, 0.0], [0.026, 0.006], [0.025, 0.014], [0.013, 0.022], [0.012, 0.25], [0.016, 0.42], [0.026, 0.58], [0.032, 0.7], [0.033, 0.84], [0.031, 0.856], [0.02, 0.858], [0.016, 0.85], [0.0, 0.852]];
+  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 14);
+  const p = g.attributes.position, n = p.count, col = new Float32Array(n * 3), wood = new THREE.Color('#c99a5b'), tape = new THREE.Color('#1d1d1f'), knob = new THREE.Color('#2a2a2c');
+  for (let i = 0; i < n; i++) { const y = p.getY(i); const c = y < 0.024 ? knob : y < 0.28 ? tape : wood; col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const m = new THREE.Mesh(g, mat); m.castShadow = true;
   return m;
 }
